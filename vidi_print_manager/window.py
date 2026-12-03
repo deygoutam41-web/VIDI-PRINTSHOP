@@ -559,16 +559,34 @@ class MainWindow(QMainWindow):
         self.preview.setText("")
 
     def correct_image(self, mode="document"):
-        if not self.current or self.current.suffix.lower() == ".pdf":
-            QMessageBox.information(self,"Image correction","Select an image file first.")
+        if not self.current:
+            QMessageBox.information(self, "Image correction", "Select a document first.")
             return
+        source = self.current
+        pdf_source = self.current.suffix.lower() == ".pdf"
+        if pdf_source:
+            try:
+                import fitz
+                with fitz.open(str(self.current)) as document:
+                    if self.pdf_page_index >= len(document):
+                        raise ValueError("The selected PDF page is unavailable.")
+                    page = document.load_page(self.pdf_page_index)
+                    pix = page.get_pixmap(matrix=fitz.Matrix(3, 3), alpha=False)
+                    source = PROCESSED / f"{self.current.stem}_page_{self.pdf_page_index + 1}_source.png"
+                    pix.save(str(source))
+            except Exception as exc:
+                QMessageBox.warning(self, "PDF page conversion", f"Could not prepare the current PDF page: {exc}")
+                return
         suffix = "_idcard_corrected" if mode == "card" else "_document_corrected"
-        out = PROCESSED / (self.current.stem + suffix + ".jpg")
-        ok,msg = auto_correct(str(self.current),str(out),mode=mode)
+        page_tag = f"_page_{self.pdf_page_index + 1}" if pdf_source else ""
+        out = PROCESSED / (self.current.stem + page_tag + suffix + ".jpg")
+        ok, msg = auto_correct(str(source), str(out), mode=mode)
         if ok and out.exists():
             self.corrected = out
             self.active_image = out
             self.show_image(out)
+            if pdf_source:
+                msg += f" Cropped PDF page {self.pdf_page_index + 1} is now the print preview."
         self.crop_message.setText(msg + " Original file remains unchanged.")
 
     def apply_enhancement(self):
