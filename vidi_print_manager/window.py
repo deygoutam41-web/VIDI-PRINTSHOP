@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 from . import store
 from .inbox import FolderWatcher, SUPPORTED
-from .image_tools import auto_correct
+from .image_tools import auto_correct, enhance_image
 from .printers import installed_printers, print_file
 
 BASE = Path.home() / "Documents" / "Vidi Print Manager"
@@ -28,6 +28,7 @@ class MainWindow(QMainWindow):
         self.rows = []
         self.pdf_page_index = 0
         self.pdf_page_count = 0
+        self.active_image = None
         self._build()
         self.watcher = FolderWatcher()
         self.watcher.received.connect(self._incoming)
@@ -74,9 +75,10 @@ class MainWindow(QMainWindow):
         shop = QLabel("MY PRINT SHOP")
         shop.setStyleSheet("color:#aab8d0;padding:4px 10px 18px")
         nl.addWidget(shop)
-        for text in ["⌂   Dashboard","▣   New Print Jobs","◷   Print History","♙   Customers","▤   Printer Settings","⚙   Application Settings"]:
+        for text, section in [("⌂   Dashboard","Dashboard"),("▣   New Print Jobs","New Print Jobs"),("◷   Print History","Print History"),("♙   Customers","Customers"),("▤   Printer Settings","Printer Settings"),("⚙   Application Settings","Application Settings")]:
             b = self._button(text)
             b.setStyleSheet("QPushButton{text-align:left;color:#e4eaf5;background:transparent;border:0;padding:10px;border-radius:5px} QPushButton:hover{background:#253654}")
+            b.clicked.connect(lambda checked=False, name=section: self.open_section(name))
             nl.addWidget(b)
         nl.addStretch(1)
         self.connection = QLabel("●  Local inbox monitoring")
@@ -178,8 +180,11 @@ class MainWindow(QMainWindow):
         pl.addWidget(self.crop_message)
         crop_row = QHBoxLayout()
         auto = self._button("✧ Auto crop / straighten")
-        auto.clicked.connect(self.correct_image)
+        auto.clicked.connect(lambda: self.correct_image("document"))
         crop_row.addWidget(auto)
+        card_crop = self._button("ID card auto crop")
+        card_crop.clicked.connect(lambda: self.correct_image("card"))
+        crop_row.addWidget(card_crop)
         rotate_left = self._button("↶ Rotate")
         rotate_left.clicked.connect(lambda: self.rotate_image(-90))
         crop_row.addWidget(rotate_left)
@@ -231,6 +236,12 @@ class MainWindow(QMainWindow):
         ef.addRow("Sharpness",self.sharpness)
         self.enhance = QCheckBox("Automatic enhancement")
         ef.addRow(self.enhance)
+        apply_enhance = self._button("Apply enhancement")
+        apply_enhance.clicked.connect(self.apply_enhancement)
+        ef.addRow(apply_enhance)
+        self.brightness.sliderReleased.connect(self.apply_enhancement)
+        self.sharpness.sliderReleased.connect(self.apply_enhancement)
+        self.enhance.toggled.connect(lambda checked: self.apply_enhancement() if self.current and self.current.suffix.lower() != ".pdf" else None)
         ol.addWidget(image_group)
         ol.addStretch(1)
         self.print_button = self._button("▣   PRINT", True)
@@ -248,6 +259,43 @@ class MainWindow(QMainWindow):
         open_action = QAction("Add files",self)
         open_action.triggered.connect(self.choose_files)
         menu.addAction(open_action)
+
+    def open_section(self, section):
+        if section == "New Print Jobs":
+            self.statusBar().showMessage("New Print Jobs workspace")
+            return
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser
+        dialog = QDialog(self)
+        dialog.setWindowTitle(section)
+        dialog.resize(560, 420)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel(section)
+        heading.setStyleSheet("font-size:20px;font-weight:700")
+        layout.addWidget(heading)
+        view = QTextBrowser()
+        if section == "Dashboard":
+            total = len(self.rows)
+            pdfs = sum(1 for r in self.rows if str(r[1]).lower().endswith(".pdf"))
+            images = total - pdfs
+            view.setHtml(f"<h3>Print shop overview</h3><p><b>Received jobs:</b> {total}</p><p><b>PDF files:</b> {pdfs}</p><p><b>Image files:</b> {images}</p><p><b>Installed printers detected:</b> {self.printer.count()}</p><p><b>Inbox:</b> {INBOX}</p>")
+        elif section == "Print History":
+            lines = ["<h3>Recent received documents</h3><ul>"]
+            for row in self.rows:
+                lines.append(f"<li><b>{row[1]}</b> — {row[3]} — {row[4]}</li>")
+            lines.append("</ul>")
+            view.setHtml("".join(lines) if self.rows else "<p>No print jobs have been received yet.</p>")
+        elif section == "Customers":
+            view.setHtml("<h3>Customer records</h3><p>Customer contact records are not stored in this version. Incoming documents are currently grouped by source folder, not WhatsApp customer conversation.</p>")
+        elif section == "Printer Settings":
+            names = installed_printers()
+            view.setHtml("<h3>Windows printers</h3><ul>" + "".join(f"<li>{name}</li>" for name in names) + "</ul><p>Paper size, colour and copies are currently confirmed in the printer driver's own dialog. Direct per-job driver control is still under development.</p>")
+        elif section == "Application Settings":
+            view.setHtml(f"<h3>Local storage</h3><p><b>Inbox:</b> {INBOX}</p><p><b>Processed images:</b> {PROCESSED}</p><p><b>Database:</b> {store.DB}</p><p>WhatsApp Cloud API has not been connected yet.</p>")
+        layout.addWidget(view,1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def scan_notice(self):
         QMessageBox.information(self,"Scanner","Scanner integration is not connected in this build. Use Add file to import a scan. TWAIN/WIA scanner support is planned.")
@@ -300,6 +348,7 @@ class MainWindow(QMainWindow):
         p = Path(row[2])
         self.current = p if p.exists() else None
         self.corrected = None
+        self.active_image = p if p.suffix.lower() != ".pdf" else None
         self.file_info.setText(p.name)
         if not self.current:
             self.preview.setText("Original file is unavailable.")
@@ -362,15 +411,29 @@ class MainWindow(QMainWindow):
         self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
         self.preview.setText("")
 
-    def correct_image(self):
+    def correct_image(self, mode="document"):
         if not self.current or self.current.suffix.lower() == ".pdf":
             QMessageBox.information(self,"Image correction","Select an image file first.")
             return
-        out = PROCESSED / (self.current.stem + "_corrected" + self.current.suffix)
-        ok,msg = auto_correct(str(self.current),str(out))
-        self.corrected = out if out.exists() else None
-        if self.corrected:
-            self.show_image(self.corrected)
+        suffix = "_idcard_corrected" if mode == "card" else "_document_corrected"
+        out = PROCESSED / (self.current.stem + suffix + ".jpg")
+        ok,msg = auto_correct(str(self.current),str(out),mode=mode)
+        if ok and out.exists():
+            self.corrected = out
+            self.active_image = out
+            self.show_image(out)
+        self.crop_message.setText(msg + " Original file remains unchanged.")
+
+    def apply_enhancement(self):
+        if not self.current or self.current.suffix.lower() == ".pdf":
+            return
+        source = self.corrected or self.current
+        out = PROCESSED / (self.current.stem + "_enhanced.jpg")
+        ok,msg = enhance_image(str(source),str(out),self.brightness.value(),self.sharpness.value(),self.enhance.isChecked())
+        if ok and out.exists():
+            self.corrected = out
+            self.active_image = out
+            self.show_image(out)
         self.crop_message.setText(msg + " Original file remains unchanged.")
 
     def rotate_image(self,degrees):
