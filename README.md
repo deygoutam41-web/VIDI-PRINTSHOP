@@ -12,18 +12,18 @@ Independent Windows desktop print workstation for print and Xerox shops.
 
 ## Requirements
 - Windows 10/11 64-bit
-- Python 3.12 (64-bit) for the current build script
+- Python 3.14 (64-bit)
 - Printers installed in Windows
 
 ## Build the Windows application
 1. Download the repository using **Code → Download ZIP**.
 2. Extract the ZIP completely to a normal folder, for example `C:\\Vidi-Printshop`.
-3. Install Python 3.12 (64-bit) from https://www.python.org/downloads/release/python-31210/ . During setup, enable the Python launcher (`py`).
-4. Open the extracted folder and double-click `build_windows.bat`.
-5. The script changes to its own directory, installs dependencies, and builds the app.
+3. Confirm Python 3.14 is installed by running `py -0p` in Command Prompt.
+4. Open the extracted project folder and double-click `build_windows.bat`.
+5. The script selects Python 3.14, installs compatible dependencies, checks core imports, and builds the app.
 6. Find the executable at `dist\\VidiPrintManager\\VidiPrintManager.exe`.
 
-Do not run the batch file from a ZIP preview. Extract the full project first. The build script checks that `requirements.txt` exists and uses `py -3.12` so it does not accidentally use another Python installation.
+Do not run the batch file from a ZIP preview. Extract the full project first. The build script changes to its own directory and checks for `requirements.txt`.
 
 ## WhatsApp workflow status
 The first version watches a local Inbox folder. Save/download customer documents from WhatsApp Desktop into `Documents\\Vidi Print Manager\\Inbox` and they appear in the app. Direct QR account linking and automatic media retrieval are not implemented yet. A production connection should use the official WhatsApp Business Platform Cloud API, approved Embedded Signup/Coexistence where eligible, verified webhooks, and secure media retrieval. Do not automate WhatsApp Web sessions or scrape session cookies.
