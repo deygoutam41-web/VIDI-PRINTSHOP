@@ -45,7 +45,7 @@ if errorlevel 1 goto failed
 
 echo.
 echo Building Windows application...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 run_vidi.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 --collect-all pymupdf run_vidi.py
 if errorlevel 1 goto failed
 
 echo.
