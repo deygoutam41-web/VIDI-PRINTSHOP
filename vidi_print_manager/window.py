@@ -26,6 +26,8 @@ class MainWindow(QMainWindow):
         self.current = None
         self.corrected = None
         self.rows = []
+        self.pdf_page_index = 0
+        self.pdf_page_count = 0
         self._build()
         self.watcher = FolderWatcher()
         self.watcher.received.connect(self._incoming)
@@ -159,6 +161,17 @@ class MainWindow(QMainWindow):
         self.preview.setMinimumSize(340,420)
         self.preview.setStyleSheet("background:#e4e8ef;border:1px solid #d1d9e5;border-radius:8px;color:#64748b")
         pl.addWidget(self.preview,1)
+        pdf_nav = QHBoxLayout()
+        self.pdf_prev = self._button("Previous page")
+        self.pdf_prev.clicked.connect(lambda: self.change_pdf_page(-1))
+        pdf_nav.addWidget(self.pdf_prev)
+        self.pdf_page_label = QLabel("PDF page: —")
+        self.pdf_page_label.setAlignment(Qt.AlignCenter)
+        pdf_nav.addWidget(self.pdf_page_label,1)
+        self.pdf_next = self._button("Next page")
+        self.pdf_next.clicked.connect(lambda: self.change_pdf_page(1))
+        pdf_nav.addWidget(self.pdf_next)
+        pl.addLayout(pdf_nav)
         self.crop_message = QLabel("Auto crop is available for image files. Inspect the result before printing.")
         self.crop_message.setWordWrap(True)
         self.crop_message.setStyleSheet("color:#64748b")
@@ -205,6 +218,10 @@ class MainWindow(QMainWindow):
         self.copies.setRange(1,999)
         self.copies.setValue(1)
         df.addRow("Print copies",self.copies)
+        self.page_from = QSpinBox(); self.page_from.setRange(1,99999); self.page_from.setValue(1)
+        df.addRow("PDF first page",self.page_from)
+        self.page_to = QSpinBox(); self.page_to.setRange(1,99999); self.page_to.setValue(1)
+        df.addRow("PDF last page",self.page_to)
         ol.addWidget(doc_group)
         image_group = QGroupBox("Image Enhancement")
         ef = QFormLayout(image_group)
@@ -288,10 +305,54 @@ class MainWindow(QMainWindow):
             self.preview.setText("Original file is unavailable.")
             return
         if p.suffix.lower() == ".pdf":
-            self.preview.setPixmap(QPixmap())
-            self.preview.setText(f"PDF RECEIVED\n\n{p.name}\n\nPDF preview rendering will be added in the next milestone. Open the file in a PDF viewer to inspect pages.")
+            self.pdf_page_index = 0
+            self.show_pdf_page()
         else:
+            self.pdf_page_count = 0
+            self.pdf_page_label.setText("PDF page: —")
+            self.pdf_prev.setEnabled(False)
+            self.pdf_next.setEnabled(False)
+            self.page_from.setEnabled(False)
+            self.page_to.setEnabled(False)
             self.show_image(p)
+
+    def show_pdf_page(self):
+        """Render one PDF page for preview; leave the original PDF untouched."""
+        if not self.current or self.current.suffix.lower() != ".pdf":
+            return
+        try:
+            import fitz
+            with fitz.open(str(self.current)) as document:
+                self.pdf_page_count = len(document)
+                if not self.pdf_page_count:
+                    self.preview.setText("This PDF contains no pages.")
+                    return
+                self.pdf_page_index = max(0, min(self.pdf_page_index, self.pdf_page_count - 1))
+                page = document.load_page(self.pdf_page_index)
+                pix = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
+                image = QPixmap()
+                image.loadFromData(pix.tobytes("png"), "PNG")
+                self.preview.setPixmap(image.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.preview.setText("")
+            self.pdf_page_label.setText(f"Page {self.pdf_page_index + 1} of {self.pdf_page_count}")
+            self.pdf_prev.setEnabled(self.pdf_page_index > 0)
+            self.pdf_next.setEnabled(self.pdf_page_index < self.pdf_page_count - 1)
+            self.page_from.setEnabled(True)
+            self.page_to.setEnabled(True)
+            self.page_from.setMaximum(self.pdf_page_count)
+            self.page_to.setMaximum(self.pdf_page_count)
+            self.page_from.setValue(min(self.page_from.value(), self.pdf_page_count))
+            self.page_to.setValue(self.pdf_page_count)
+            self.crop_message.setText(f"PDF preview ready. {self.pdf_page_count} page(s). Choose a page range in Print Settings.")
+        except Exception as exc:
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText(f"Could not render PDF preview.\\n{exc}")
+            self.pdf_page_label.setText("PDF preview unavailable")
+
+    def change_pdf_page(self, step):
+        if self.pdf_page_count:
+            self.pdf_page_index = max(0, min(self.pdf_page_index + step, self.pdf_page_count - 1))
+            self.show_pdf_page()
 
     def show_image(self,path):
         pix = QPixmap(str(path))
@@ -338,10 +399,30 @@ class MainWindow(QMainWindow):
         if not selected or selected.startswith("No Windows"):
             QMessageBox.warning(self,"Print","No installed printer found.")
             return
-        answer = QMessageBox.question(self,"Confirm printing",f"File: {path.name}\nPrinter selected: {selected}\nCopies: {self.copies.value()}\nPaper: {self.paper.currentText()}\nMode: {self.mode.currentText()}\n\nThe Windows print handler will open. Confirm printer, paper and copy settings in its dialog. Continue?")
+        print_path = path
+        page_range = "all pages"
+        if path.suffix.lower() == ".pdf":
+            try:
+                import fitz
+                first = self.page_from.value()
+                last = self.page_to.value()
+                with fitz.open(str(path)) as source:
+                    if first < 1 or last < first or last > len(source):
+                        QMessageBox.warning(self,"PDF page range",f"Enter a valid page range from 1 to {len(source)}.")
+                        return
+                    selected_pdf = fitz.open()
+                    selected_pdf.insert_pdf(source, from_page=first - 1, to_page=last - 1)
+                    print_path = PROCESSED / f"{path.stem}_pages_{first}-{last}.pdf"
+                    selected_pdf.save(str(print_path))
+                    selected_pdf.close()
+                page_range = f"{first} to {last}"
+            except Exception as exc:
+                QMessageBox.warning(self,"PDF preparation",f"Could not prepare selected PDF pages: {exc}")
+                return
+        answer = QMessageBox.question(self,"Confirm printing",f"File: {path.name}\\nPrinter selected: {selected}\\nCopies: {self.copies.value()}\\nPaper: {self.paper.currentText()}\\nMode: {self.mode.currentText()}\\nPDF pages: {page_range}\\n\\nThe Windows print handler will open. Confirm printer, paper and copy settings in its dialog. Continue?")
         if answer != QMessageBox.Yes:
             return
-        ok,msg = print_file(str(path),selected)
+        ok,msg = print_file(str(print_path),selected)
         QMessageBox.information(self,"Print",msg)
 
     def closeEvent(self,event):
