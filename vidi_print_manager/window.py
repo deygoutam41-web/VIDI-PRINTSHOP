@@ -1,10 +1,12 @@
 from pathlib import Path
+import json
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap, QAction
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
     QListWidget, QFileDialog, QMessageBox, QComboBox, QSpinBox, QSplitter,
-    QGroupBox, QFormLayout, QStatusBar, QFrame, QSlider, QCheckBox
+    QGroupBox, QFormLayout, QStatusBar, QFrame, QSlider, QCheckBox,
+    QStackedWidget, QScrollArea, QLineEdit, QDoubleSpinBox
 )
 from . import store
 from .inbox import FolderWatcher, SUPPORTED
@@ -14,6 +16,7 @@ from .printers import installed_printers, print_file
 BASE = Path.home() / "Documents" / "Vidi Print Manager"
 INBOX = BASE / "Inbox"
 PROCESSED = BASE / "Processed"
+SETTINGS_FILE = BASE / "settings.json"
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -29,6 +32,7 @@ class MainWindow(QMainWindow):
         self.pdf_page_index = 0
         self.pdf_page_count = 0
         self.active_image = None
+        self.settings = self._load_settings()
         self._build()
         self.watcher = FolderWatcher()
         self.watcher.received.connect(self._incoming)
@@ -251,7 +255,12 @@ class MainWindow(QMainWindow):
         columns.addWidget(options_panel)
         columns.setSizes([190,245,560,290])
         wl.addWidget(columns,1)
-        outer.addWidget(work,1)
+        self.main_work = work
+        self.settings_page = self._build_settings_page()
+        self.pages = QStackedWidget()
+        self.pages.addWidget(work)
+        self.pages.addWidget(self.settings_page)
+        outer.addWidget(self.pages,1)
         self.setCentralWidget(root)
         self.setStatusBar(QStatusBar())
 
