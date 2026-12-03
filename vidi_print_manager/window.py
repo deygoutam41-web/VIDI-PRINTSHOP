@@ -269,8 +269,148 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.choose_files)
         menu.addAction(open_action)
 
+    def _load_settings(self):
+        defaults = {
+            "shop_name": "My Print Shop", "screen_scale": "Normal (100%)",
+            "passport_size": "Passport Small (28x32 mm)", "passport_width": 28.0,
+            "passport_height": 32.0, "passport_count": 6, "passport_bg": "Light Blue",
+            "passport_auto_brightness": True, "passport_smoothing": True,
+            "passport_cut_line": True, "passport_border": True, "passport_border_width": 5,
+            "passport_border_color": "White", "passport_soft_edge": 30,
+            "card_margin": 0.5, "card_size": "Actual size (86x54 mm)",
+            "card_colour": True, "card_join": False, "card_auto_print": False,
+            "document_colour": False, "document_auto_print": False, "document_enhance": True,
+            "bw_strength": 50, "enhance_strength": 40, "document_sharpness": 50
+        }
+        try:
+            if SETTINGS_FILE.exists():
+                defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+        return defaults
+
+    def _build_settings_page(self):
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(14, 12, 14, 12)
+        header = QHBoxLayout()
+        title = QLabel("Application Settings")
+        title.setStyleSheet("font-size:24px;font-weight:700")
+        header.addWidget(title)
+        header.addStretch(1)
+        save = self._button("Save settings", True)
+        save.clicked.connect(self.save_settings)
+        header.addWidget(save)
+        outer.addLayout(header)
+        pcid = QLabel("This PC's ID    VIDIPRINT-LOCAL")
+        pcid.setStyleSheet("background:#fff7e6;border:1px solid #e6a23c;border-radius:8px;padding:12px;font-weight:600")
+        outer.addWidget(pcid)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        grid = QHBoxLayout(body)
+        left, right = QVBoxLayout(), QVBoxLayout()
+        self.setting_widgets = {}
+
+        def add_group(name, parent):
+            box = QGroupBox(name)
+            form = QFormLayout(box)
+            form.setHorizontalSpacing(18)
+            form.setVerticalSpacing(12)
+            parent.addWidget(box)
+            return form
+
+        def add_setting(form, key, label, default, kind="text", options=None, low=0, high=9999):
+            value = self.settings.get(key, default)
+            if kind == "combo":
+                widget = QComboBox()
+                widget.addItems(options or [])
+                widget.setCurrentText(str(value))
+            elif kind == "int":
+                widget = QSpinBox()
+                widget.setRange(int(low), int(high))
+                widget.setValue(int(value))
+            elif kind == "float":
+                widget = QDoubleSpinBox()
+                widget.setRange(float(low), float(high))
+                widget.setDecimals(1)
+                widget.setValue(float(value))
+            elif kind == "bool":
+                widget = QCheckBox()
+                widget.setChecked(bool(value))
+            else:
+                widget = QLineEdit(str(value))
+            widget.setMinimumWidth(175)
+            form.addRow(label, widget)
+            self.setting_widgets[key] = widget
+
+        form = add_group("Shop", left)
+        add_setting(form, "shop_name", "Shop name", "My Print Shop")
+        form = add_group("Screen", left)
+        add_setting(form, "screen_scale", "Program size", "Normal (100%)", "combo",
+                    ["Small (80%)", "Compact (90%)", "Normal (100%)", "Large (110%)", "Extra large (125%)"])
+        form = add_group("Passport photo", left)
+        add_setting(form, "passport_size", "Photo size", "Passport Small (28x32 mm)", "combo",
+                    ["Passport Small (28x32 mm)", "Passport Standard (35x45 mm)", "Custom"])
+        add_setting(form, "passport_width", "Custom size: width (mm)", 28, "float", low=10, high=100)
+        add_setting(form, "passport_height", "Custom size: height (mm)", 32, "float", low=10, high=100)
+        add_setting(form, "passport_count", "Photos per order (start value)", 6, "int", low=1, high=48)
+        add_setting(form, "passport_bg", "Background color", "Light Blue", "combo", ["White", "Light Blue", "Blue", "Red", "Custom"])
+        add_setting(form, "passport_auto_brightness", "Auto brightness (dark photos)", True, "bool")
+        add_setting(form, "passport_smoothing", "Suggest smoothing for dark/grainy photos", True, "bool")
+        add_setting(form, "passport_cut_line", "Thin cutting line", True, "bool")
+        add_setting(form, "passport_border", "Border inside each photo", True, "bool")
+        add_setting(form, "passport_border_width", "Border width (pixels at 300 DPI)", 5, "int", low=0, high=30)
+        add_setting(form, "passport_border_color", "Border color", "White", "combo", ["White", "Black", "Grey"])
+        add_setting(form, "passport_soft_edge", "Soft edge around person (0-100)", 30, "int", low=0, high=100)
+        form = add_group("ID card (Aadhaar, PAN etc.)", right)
+        add_setting(form, "card_margin", "Safety space around card when cropping (mm)", 0.5, "float", low=0, high=10)
+        add_setting(form, "card_size", "Print size", "Actual size (86x54 mm)", "combo",
+                    ["Actual size (86x54 mm)", "A4 fit", "Custom"])
+        add_setting(form, "card_colour", "Print in color", True, "bool")
+        add_setting(form, "card_join", "Join front and back automatically", False, "bool")
+        add_setting(form, "card_auto_print", "Auto print (no button)", False, "bool")
+        form = add_group("Document", right)
+        add_setting(form, "document_colour", "Print in color (off = Black & White)", False, "bool")
+        add_setting(form, "document_auto_print", "Auto print (no button)", False, "bool")
+        add_setting(form, "document_enhance", "Enhance unclear scans", True, "bool")
+        add_setting(form, "bw_strength", "B&W strength for new orders (0-100)", 50, "int", low=0, high=100)
+        add_setting(form, "enhance_strength", "Enhance strength (0-100)", 40, "int", low=0, high=100)
+        add_setting(form, "document_sharpness", "Document sharpness (0-100)", 50, "int", low=0, high=100)
+        left.addStretch(1)
+        right.addStretch(1)
+        grid.addLayout(left, 1)
+        grid.addLayout(right, 1)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+        return page
+
+    def save_settings(self):
+        for key, widget in self.setting_widgets.items():
+            if isinstance(widget, QComboBox):
+                self.settings[key] = widget.currentText()
+            elif isinstance(widget, QCheckBox):
+                self.settings[key] = widget.isChecked()
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+                self.settings[key] = widget.value()
+            else:
+                self.settings[key] = widget.text()
+        try:
+            SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            self.statusBar().showMessage("Application settings saved.")
+            QMessageBox.information(self, "Settings", "Settings saved successfully.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Settings", f"Could not save settings: {exc}")
+
     def open_section(self, section):
+        if section == "Application Settings":
+            self.pages.setCurrentWidget(self.settings_page)
+            self.setWindowTitle("Vidi Print Manager — Application Settings")
+            return
         if section == "New Print Jobs":
+            self.pages.setCurrentWidget(self.main_work)
+            self.setWindowTitle("Vidi Print Manager — New Print Jobs")
             self.statusBar().showMessage("New Print Jobs workspace")
             return
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser
@@ -294,13 +434,11 @@ class MainWindow(QMainWindow):
             lines.append("</ul>")
             view.setHtml("".join(lines) if self.rows else "<p>No print jobs have been received yet.</p>")
         elif section == "Customers":
-            view.setHtml("<h3>Customer records</h3><p>Customer contact records are not stored in this version. Incoming documents are currently grouped by source folder, not WhatsApp customer conversation.</p>")
+            view.setHtml("<h3>Customer records</h3><p>Customer records are not yet stored in this version.</p>")
         elif section == "Printer Settings":
             names = installed_printers()
-            view.setHtml("<h3>Windows printers</h3><ul>" + "".join(f"<li>{name}</li>" for name in names) + "</ul><p>Paper size, colour and copies are currently confirmed in the printer driver's own dialog. Direct per-job driver control is still under development.</p>")
-        elif section == "Application Settings":
-            view.setHtml(f"<h3>Local storage</h3><p><b>Inbox:</b> {INBOX}</p><p><b>Processed images:</b> {PROCESSED}</p><p><b>Database:</b> {store.DB}</p><p>WhatsApp Cloud API has not been connected yet.</p>")
-        layout.addWidget(view,1)
+            view.setHtml("<h3>Windows printers</h3><ul>" + "".join(f"<li>{name}</li>" for name in names) + "</ul>")
+        layout.addWidget(view, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
