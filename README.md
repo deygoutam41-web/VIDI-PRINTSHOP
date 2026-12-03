@@ -30,3 +30,15 @@ The first version watches a local Inbox folder. Save/download customer documents
 
 ## Limitations
 Printer settings such as paper size, duplex, colour mode and copies are driver-specific. The current foundation opens the OS print handler; verify settings in the driver dialog. Automatic crop can fail on low-contrast or cluttered photos; inspect corrected previews. The original file is never overwritten. This is an early development build and has not yet been validated on the shop's specific printer models.
+
+
+## Online browser edition
+
+An initial browser-based version is available alongside the Windows desktop application. See [ONLINE_README.md](ONLINE_README.md) for local run and cloud deployment instructions.
+
+- Browser workspace with incoming file list and preview.
+- Manual PDF/image uploads.
+- Server-side image and ID-card auto-crop.
+- Browser print dialog for the printer connected to the shop computer.
+
+The online edition is a separate service. WhatsApp Cloud API intake and a secure local print bridge are not connected yet. Do not deploy without setting a strong `VIDI_ADMIN_PASSWORD`, HTTPS, and persistent storage.
