@@ -14,20 +14,38 @@ py -3.14 -c "import sys; print(sys.version); assert sys.version_info.major == 3 
 if errorlevel 1 goto no_python
 
 echo.
-echo Installing dependencies...
-py -3.14 -m pip install --upgrade pip
+echo Preparing pip...
+py -3.14 -m ensurepip --upgrade
+if errorlevel 1 (
+  echo ensurepip could not install pip. Please repair Python 3.14 using its installer and enable pip.
+  goto failed
+)
+py -3.14 -m pip --version
 if errorlevel 1 goto failed
-py -3.14 -m pip install --upgrade -r requirements.txt
+
+echo.
+echo Creating isolated project environment...
+if not exist ".venv\Scripts\python.exe" py -3.14 -m venv .venv
+if errorlevel 1 goto failed
+
+echo.
+echo Upgrading pip in project environment...
+".venv\Scripts\python.exe" -m pip install --upgrade pip
+if errorlevel 1 goto failed
+
+echo.
+echo Installing dependencies...
+".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
 
 echo.
 echo Checking imports...
-py -3.14 -c "import PySide6, cv2, numpy, watchdog; print('Core imports OK')"
+".venv\Scripts\python.exe" -c "import PySide6, cv2, numpy, watchdog; print('Core imports OK')"
 if errorlevel 1 goto failed
 
 echo.
-echo Building application...
-py -3.14 -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 run_vidi.py
+echo Building Windows application...
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 run_vidi.py
 if errorlevel 1 goto failed
 
 echo.
@@ -37,19 +55,17 @@ pause
 exit /b 0
 
 :no_requirements
-echo ERROR: requirements.txt not found.
-echo Extract the complete ZIP and run this file inside the project folder.
+echo ERROR: requirements.txt not found. Extract the complete ZIP first.
 pause
 exit /b 1
 
 :no_python
-echo ERROR: Python 3.14 was not found by the Python launcher.
-echo Run py -0p to check installed Python versions.
+echo ERROR: Python 3.14 was not found. Check with: py -0p
 pause
 exit /b 1
 
 :failed
 echo.
-echo BUILD FAILED. Take a screenshot of the error above.
+echo BUILD FAILED. Share a screenshot of the error above.
 pause
 exit /b 1
