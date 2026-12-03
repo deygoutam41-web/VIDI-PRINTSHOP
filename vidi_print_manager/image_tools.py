@@ -79,20 +79,30 @@ def auto_correct(source: str, destination: str, mode="document"):
     candidates = _quad_candidates(image)
     h, w = image.shape[:2]
     chosen = None
-    if mode == "card":
-        card_candidates = [c for c in candidates if 1.30 <= c[2] <= 1.95]
+    if mode in ("card", "auto"):
+        # ID-1 card aspect ratio is about 1.586:1. For automatic mode,
+        # accept a card only when it occupies a meaningful part of the photo.
+        card_candidates = [c for c in candidates
+                           if 1.30 <= c[2] <= 1.95
+                           and (h*w*0.035) <= c[1] <= (h*w*0.82)]
         if card_candidates:
-            chosen = max(card_candidates, key=lambda c: (c[1]/(h*w))*np.exp(-abs(c[2]-1.586)*1.8))
-        else:
+            chosen = max(card_candidates,
+                         key=lambda c: (c[1]/(h*w)) * np.exp(-abs(c[2]-1.586)*1.8))
+        elif mode == "card":
             return False, "ID card boundary not detected. Place the complete card on a plain contrasting background, avoid glare, and try again."
-    else:
+    if chosen is None:
         page_candidates = [c for c in candidates if c[1] > h*w*0.10]
         if page_candidates:
-            chosen = max(page_candidates, key=lambda c:c[1])
-        elif candidates:
+            # Prefer page-like proportions while favouring the largest clear outline.
+            def page_score(c):
+                ratio = c[2]
+                page_shape = 1.0 if (1.20 <= ratio <= 1.55 or 1.55 < ratio <= 1.95) else 0.75
+                return c[1] * page_shape
+            chosen = max(page_candidates, key=page_score)
+        elif candidates and mode != "auto":
             chosen = max(candidates, key=lambda c:c[1])
         else:
-            return False, "No reliable document boundary detected. Original image was preserved."
+            return False, "No reliable card or document boundary detected. Original image was preserved."
     try:
         corrected = _warp(image, chosen[0], card=(mode == "card"))
     except Exception as exc:
@@ -101,7 +111,7 @@ def auto_correct(source: str, destination: str, mode="document"):
     out.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(out), corrected):
         return False, "Could not save corrected image."
-    label = "ID card" if mode == "card" else "Document"
+    label = "ID card" if mode in ("card", "auto") and 1.30 <= chosen[2] <= 1.95 else "Document"
     return True, f"{label} detected, cropped and perspective-straightened. Inspect before printing."
 
 def enhance_image(source: str, destination: str, brightness=0, sharpness=0, automatic=False):
