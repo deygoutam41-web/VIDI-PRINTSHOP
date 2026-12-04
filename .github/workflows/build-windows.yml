@@ -1,0 +1,45 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "vidi_print_manager/**"
+      - "run_vidi.py"
+      - "requirements.txt"
+      - "build_windows.bat"
+      - ".github/workflows/build-windows.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile Python sources
+        run: |
+          python -m compileall -q run_vidi.py vidi_print_manager
+      - name: Build desktop application
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 --collect-all pymupdf run_vidi.py
+      - name: Package EXE folder
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/VidiPrintManager/* -DestinationPath VidiPrintManager-Windows.zip -Force
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: VidiPrintManager-Windows
+          path: VidiPrintManager-Windows.zip
+          if-no-files-found: error
+          retention-days: 14
