@@ -3,7 +3,7 @@
 Independent Windows desktop print workstation for print and Xerox shops.
 
 ## First milestone
-- Local watched inbox for PDFs and images saved from WhatsApp Desktop.
+- Local watched inbox for PDFs and images saved from WhatsApp Desktop.\n- Optional WhatsApp Business Cloud API relay client for automatic incoming image/PDF intake after Meta Coexistence onboarding.
 - Manual file selection.
 - Image preview with automatic page-edge detection and perspective correction.
 - Windows installed-printer discovery.
@@ -15,7 +15,7 @@ Independent Windows desktop print workstation for print and Xerox shops.
 - Python 3.14 (64-bit)
 - Printers installed in Windows
 
-## Build the Windows application
+## Build the Windows application\n\nA GitHub Actions workflow is included at Actions → Build Windows EXE. Run it manually or push a change to the desktop source files; download the `VidiPrintManager-Windows` artifact from a successful run. The workflow compiles the Python sources and packages the Windows application folder as a ZIP.\n
 1. Download the repository using **Code → Download ZIP**.
 2. Extract the ZIP completely to a normal folder, for example `C:\\Vidi-Printshop`.
 3. Confirm Python 3.14 is installed by running `py -0p` in Command Prompt.
