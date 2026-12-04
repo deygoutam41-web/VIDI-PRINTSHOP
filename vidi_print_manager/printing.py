@@ -158,6 +158,7 @@ def print_document(
         else:
             pages = pages[:1]
 
+        requested_copies = max(1, int(printer.copyCount()))
         driver_copies = printer.supportsMultipleCopies()
         if not driver_copies:
             printer.setCopyCount(1)
@@ -169,7 +170,7 @@ def print_document(
             page_rect = printer.pageRect(QPrinter.Unit.DevicePixel)
             total = len(pages) * (1 if driver_copies else int(copies))
             done = 0
-            repeat = 1 if driver_copies else int(copies)
+            repeat = 1 if driver_copies else requested_copies
             for _copy in range(repeat):
                 for image, width_mm, height_mm in pages:
                     target = _destination_rect(
@@ -186,7 +187,7 @@ def print_document(
             return False, "The print engine failed while finalizing the job. Check the Windows print queue."
         return True, (
             f"Print job submitted to {printer_name}. "
-            f"{len(pages)} page(s), {copies} copy/copies. "
+            f"{len(pages)} page(s), {requested_copies} copy/copies. "
             "Confirm completion in the Windows printer queue."
         )
     except Exception as exc:
