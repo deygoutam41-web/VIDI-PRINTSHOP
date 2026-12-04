@@ -9,6 +9,7 @@ on:
       - "run_vidi.py"
       - "requirements.txt"
       - "build_windows.bat"
+      - "README.md"
       - ".github/workflows/build-windows.yml"
 
 jobs:
