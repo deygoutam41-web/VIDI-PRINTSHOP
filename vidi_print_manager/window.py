@@ -458,7 +458,7 @@ class MainWindow(QMainWindow):
             return
         path, message = fetch_next(url, key, INBOX)
         if path:
-            self._incoming(path)
+            # FolderWatcher registers the completed file; avoid double-inserting it here.
             self.statusBar().showMessage(message or "WhatsApp attachment received.")
         elif message and "unavailable" not in message.lower():
             self.statusBar().showMessage(message)
