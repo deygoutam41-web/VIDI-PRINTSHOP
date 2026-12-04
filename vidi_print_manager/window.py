@@ -12,6 +12,7 @@ from . import store
 from .inbox import FolderWatcher, SUPPORTED
 from .image_tools import auto_correct, enhance_image
 from .printers import installed_printers, print_file
+from .whatsapp_client import fetch_next
 
 BASE = Path.home() / "Documents" / "Vidi Print Manager"
 INBOX = BASE / "Inbox"
@@ -39,6 +40,9 @@ class MainWindow(QMainWindow):
         self.watcher.start(str(INBOX))
         self.refresh_printers()
         self.load_jobs()
+        self.whatsapp_timer = QTimer(self)
+        self.whatsapp_timer.timeout.connect(self._poll_whatsapp)
+        self.whatsapp_timer.start(15000)
         self.statusBar().showMessage(f"Watching local inbox: {INBOX}")
 
     def _button(self, text, primary=False):
@@ -377,6 +381,9 @@ class MainWindow(QMainWindow):
         add_setting(form, "bw_strength", "B&W strength for new orders (0-100)", 50, "int", low=0, high=100)
         add_setting(form, "enhance_strength", "Enhance strength (0-100)", 40, "int", low=0, high=100)
         add_setting(form, "document_sharpness", "Document sharpness (0-100)", 50, "int", low=0, high=100)
+        form = add_group("WhatsApp Business connection", right)
+        add_setting(form, "whatsapp_relay_url", "Relay HTTPS URL", "")
+        add_setting(form, "whatsapp_relay_key", "Relay API key", "")
         left.addStretch(1)
         right.addStretch(1)
         grid.addLayout(left, 1)
@@ -443,6 +450,18 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         dialog.exec()
+
+    def _poll_whatsapp(self):
+        url = str(self.settings.get("whatsapp_relay_url", "")).strip()
+        key = str(self.settings.get("whatsapp_relay_key", "")).strip()
+        if not url or not key:
+            return
+        path, message = fetch_next(url, key, INBOX)
+        if path:
+            self._incoming(path)
+            self.statusBar().showMessage(message or "WhatsApp attachment received.")
+        elif message and "unavailable" not in message.lower():
+            self.statusBar().showMessage(message)
 
     def scan_notice(self):
         QMessageBox.information(self,"Scanner","Scanner integration is not connected in this build. Use Add file to import a scan. TWAIN/WIA scanner support is planned.")
