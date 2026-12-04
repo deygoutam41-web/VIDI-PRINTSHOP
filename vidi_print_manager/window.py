@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
 from . import store
 from .inbox import FolderWatcher, SUPPORTED
 from .image_tools import auto_correct, enhance_image
-from .printers import installed_printers, print_file
+from .printers import installed_printers
+from .printing import print_document
 from .whatsapp_client import fetch_next
 
 BASE = Path.home() / "Documents" / "Vidi Print Manager"
@@ -219,8 +220,11 @@ class MainWindow(QMainWindow):
         doc_group = QGroupBox("Document")
         df = QFormLayout(doc_group)
         self.paper = QComboBox()
-        self.paper.addItems(["Use printer default","A4","A3","A5","Letter","Legal","Custom"])
+        self.paper.addItems(["Use printer default","A4","A3","A5","Letter","Legal"])
         df.addRow("Paper size",self.paper)
+        self.orientation = QComboBox()
+        self.orientation.addItems(["Portrait", "Landscape"])
+        df.addRow("Orientation", self.orientation)
         self.mode = QComboBox()
         self.mode.addItems(["Printer default","Colour","Black & White"])
         df.addRow("Print in",self.mode)
@@ -411,6 +415,21 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Settings", f"Could not save settings: {exc}")
 
     def open_section(self, section):
+        if section == "Printer Settings":
+            selected = self.printer.currentText()
+            if not selected or selected.startswith("No Windows"):
+                QMessageBox.warning(self, "Printer settings", "No installed printer is selected.")
+                return
+            import subprocess
+            try:
+                subprocess.Popen(["rundll32.exe", "printui.dll,PrintUIEntry", "/e", "/n", selected])
+                self.statusBar().showMessage(
+                    f"Opened Windows printing preferences for {selected}. "
+                    "Confirm driver settings in the next print dialog."
+                )
+            except Exception as exc:
+                QMessageBox.warning(self, "Printer settings", f"Windows could not open preferences: {exc}")
+            return
         if section == "Application Settings":
             self.pages.setCurrentWidget(self.settings_page)
             self.setWindowTitle("Vidi Print Manager — Application Settings")
@@ -640,37 +659,38 @@ class MainWindow(QMainWindow):
     def print_current(self):
         path = self.corrected or self.current
         if not path or not path.exists():
-            QMessageBox.warning(self,"Print","Select a valid file first.")
+            QMessageBox.warning(self, "Print", "Select a valid file first.")
             return
         selected = self.printer.currentText()
         if not selected or selected.startswith("No Windows"):
-            QMessageBox.warning(self,"Print","No installed printer found.")
+            QMessageBox.warning(self, "Print", "No installed printer found. Install or reconnect a printer, then refresh.")
             return
-        print_path = path
-        page_range = "all pages"
-        if path.suffix.lower() == ".pdf":
-            try:
-                import fitz
-                first = self.page_from.value()
-                last = self.page_to.value()
-                with fitz.open(str(path)) as source:
-                    if first < 1 or last < first or last > len(source):
-                        QMessageBox.warning(self,"PDF page range",f"Enter a valid page range from 1 to {len(source)}.")
-                        return
-                    selected_pdf = fitz.open()
-                    selected_pdf.insert_pdf(source, from_page=first - 1, to_page=last - 1)
-                    print_path = PROCESSED / f"{path.stem}_pages_{first}-{last}.pdf"
-                    selected_pdf.save(str(print_path))
-                    selected_pdf.close()
-                page_range = f"{first} to {last}"
-            except Exception as exc:
-                QMessageBox.warning(self,"PDF preparation",f"Could not prepare selected PDF pages: {exc}")
-                return
-        answer = QMessageBox.question(self,"Confirm printing",f"File: {path.name}\\nPrinter selected: {selected}\\nCopies: {self.copies.value()}\\nPaper: {self.paper.currentText()}\\nMode: {self.mode.currentText()}\\nPDF pages: {page_range}\\n\\nThe Windows print handler will open. Confirm printer, paper and copy settings in its dialog. Continue?")
-        if answer != QMessageBox.Yes:
-            return
-        ok,msg = print_file(str(print_path),selected)
-        QMessageBox.information(self,"Print",msg)
+
+        first = self.page_from.value() if path.suffix.lower() == ".pdf" else 1
+        last = self.page_to.value() if path.suffix.lower() == ".pdf" else None
+        try:
+            ok, message = print_document(
+                str(path),
+                selected,
+                copies=self.copies.value(),
+                paper=self.paper.currentText(),
+                orientation=self.orientation.currentText(),
+                colour=self.mode.currentText(),
+                scaling=self.fit.currentText(),
+                first_page=first,
+                last_page=last,
+                parent=self,
+                show_dialog=True,
+            )
+        except Exception as exc:
+            ok, message = False, f"Unexpected printing error: {type(exc).__name__}: {exc}"
+
+        if ok:
+            self.statusBar().showMessage(message, 12000)
+            QMessageBox.information(self, "Print job submitted", message)
+        elif message != "Printing cancelled.":
+            self.statusBar().showMessage(message, 12000)
+            QMessageBox.warning(self, "Printing not completed", message)
 
     def closeEvent(self,event):
         self.watcher.stop()
