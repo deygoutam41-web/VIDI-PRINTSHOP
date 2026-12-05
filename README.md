@@ -3,7 +3,7 @@
 Windows-first print and Xerox shop workstation with a customer upload portal on the shop's local Wi-Fi.
 
 ## Current features
-- Windows desktop app with a watched local inbox, PDF/image preview and page navigation.
+- Windows desktop app with a watched Vidi inbox, a configurable recursive WhatsApp Desktop downloads-folder watcher, PDF/image preview and page navigation.
 - Manual file import and optional official WhatsApp Business Cloud API relay (after Meta Coexistence onboarding).
 - Automatic image/document edge correction and ID-card perspective crop, with the original preserved.
 - Automatic image enhancement controls.
@@ -37,7 +37,7 @@ For sensitive documents, use only a trusted private network. The portal is inten
 The desktop app watches `Documents\Vidi Print Manager\Inbox` for supported files saved from WhatsApp Desktop. The optional WhatsApp Business relay requires a Meta app, eligible Coexistence onboarding, HTTPS hosting and server-side credentials. It is not enabled automatically. Do not automate WhatsApp Web or scrape session cookies.
 
 ## Important limitations
-- Android upload is LAN-based. It does not silently read a customer's WhatsApp inbox; the customer must open the QR link and select the file. Direct Android Share-sheet registration as a native app is a later native Android packaging task.
+- The WhatsApp Desktop folder watcher imports files only after WhatsApp Desktop has actually saved them to the selected local folder. It does not read unsaved chat media or silently access WhatsApp messages. Direct Android Share-sheet registration as a native app is a later native Android packaging task.
 - ID card corner detection is automatic where the image has a clear, contrasting boundary. Review every crop. Failed detection preserves the original front/back images for staff handling; fully interactive manual corner handles are not included yet.
 - The A4 ID sheet uses a default physical card size of approximately 86 × 54 mm. Confirm the printer's actual-size scaling and margins before production.
 - Printer selection and final settings are confirmed in the Windows print handler/driver dialog. The application does not silently override every vendor-specific paper, duplex or colour setting.
