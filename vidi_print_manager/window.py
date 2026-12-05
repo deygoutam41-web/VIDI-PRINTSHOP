@@ -807,6 +807,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self,event):
         self.watcher.stop()
+        if hasattr(self, "whatsapp_folder_watcher"):
+            self.whatsapp_folder_watcher.stop()
         if self.portal_server:
             self.portal_server.should_exit = True
         if self.portal_thread and self.portal_thread.is_alive():
