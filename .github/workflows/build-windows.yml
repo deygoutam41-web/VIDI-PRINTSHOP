@@ -6,6 +6,7 @@ on:
     branches: [main, 'feature/**']
     paths:
       - "vidi_print_manager/**"
+      - "tests/**"
       - "run_vidi.py"
       - "requirements.txt"
       - "build_windows.bat"
