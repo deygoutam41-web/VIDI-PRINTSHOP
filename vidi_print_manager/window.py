@@ -43,6 +43,9 @@ class MainWindow(QMainWindow):
         self.watcher = FolderWatcher()
         self.watcher.received.connect(self._incoming)
         self.watcher.start(str(INBOX))
+        self.whatsapp_folder_watcher = FolderWatcher()
+        self.whatsapp_folder_watcher.received.connect(self._incoming)
+        self._start_whatsapp_folder_watcher()
         self.refresh_printers()
         self.load_jobs()
         self.whatsapp_timer = QTimer(self)
@@ -292,7 +295,8 @@ class MainWindow(QMainWindow):
             "card_margin": 0.5, "card_size": "Actual size (86x54 mm)",
             "card_colour": True, "card_join": False, "card_auto_print": False,
             "document_colour": False, "document_auto_print": False, "document_enhance": True,
-            "bw_strength": 50, "enhance_strength": 40, "document_sharpness": 50
+            "bw_strength": 50, "enhance_strength": 40, "document_sharpness": 50,
+            "whatsapp_download_folder": str(Path.home() / "Downloads")
         }
         try:
             if SETTINGS_FILE.exists():
@@ -389,7 +393,16 @@ class MainWindow(QMainWindow):
         add_setting(form, "bw_strength", "B&W strength for new orders (0-100)", 50, "int", low=0, high=100)
         add_setting(form, "enhance_strength", "Enhance strength (0-100)", 40, "int", low=0, high=100)
         add_setting(form, "document_sharpness", "Document sharpness (0-100)", 50, "int", low=0, high=100)
-        form = add_group("WhatsApp Business connection", right)
+        form = add_group("WhatsApp Desktop downloads (local PC)", right)
+        add_setting(form, "whatsapp_download_folder", "Folder monitored", str(Path.home() / "Downloads"))
+        wa_help = QLabel("Files saved by WhatsApp Desktop in this folder are imported automatically. The newest received file opens in the preview. Set this to the actual folder where WhatsApp saves downloaded attachments.")
+        wa_help.setWordWrap(True)
+        wa_help.setStyleSheet("color:#64748b;font-size:11px")
+        form.addRow(wa_help)
+        browse_wa = self._button("Browse WhatsApp folder")
+        browse_wa.clicked.connect(self._browse_whatsapp_folder)
+        form.addRow(browse_wa)
+        form = add_group("WhatsApp Business Cloud API relay (optional)", right)
         add_setting(form, "whatsapp_relay_url", "Relay HTTPS URL", "")
         add_setting(form, "whatsapp_relay_key", "Relay API key", "")
         left.addStretch(1)
@@ -399,6 +412,28 @@ class MainWindow(QMainWindow):
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
         return page
+
+    def _browse_whatsapp_folder(self):
+        current = self.setting_widgets["whatsapp_download_folder"].text().strip() or str(Path.home() / "Downloads")
+        folder = QFileDialog.getExistingDirectory(self, "Select WhatsApp Desktop downloads folder", current)
+        if folder:
+            self.setting_widgets["whatsapp_download_folder"].setText(folder)
+
+    def _start_whatsapp_folder_watcher(self):
+        folder = Path(str(self.settings.get("whatsapp_download_folder") or (Path.home() / "Downloads"))).expanduser()
+        try:
+            inbox_path = INBOX.resolve()
+            folder_path = folder.resolve()
+            if (folder_path == inbox_path or inbox_path.is_relative_to(folder_path)
+                    or folder_path.is_relative_to(inbox_path)):
+                self.whatsapp_folder_watcher.stop()
+                self.statusBar().showMessage("WhatsApp folder overlaps Vidi Inbox; using Inbox monitoring only.")
+                return
+            self.whatsapp_folder_watcher.start(str(folder_path), recursive=True)
+            self.statusBar().showMessage(f"Monitoring WhatsApp Desktop folder: {folder_path}")
+        except Exception as exc:
+            self.whatsapp_folder_watcher.stop()
+            self.statusBar().showMessage(f"Could not monitor WhatsApp folder: {exc}")
 
     def save_settings(self):
         for key, widget in self.setting_widgets.items():
@@ -413,6 +448,7 @@ class MainWindow(QMainWindow):
         try:
             SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            self._start_whatsapp_folder_watcher()
             self.statusBar().showMessage("Application settings saved.")
             QMessageBox.information(self, "Settings", "Settings saved successfully.")
         except Exception as exc:
@@ -512,7 +548,8 @@ class MainWindow(QMainWindow):
         for row in self.rows:
             self.jobs.addItem(f"#{row[0]}   {row[1]}\n{row[3]}  •  {row[4]}")
         self.job_count.setText(f"{len(self.rows)} received")
-        if self.rows and self.jobs.currentRow() < 0:
+        if self.rows:
+            # Newest job is first because store.all_jobs sorts descending.
             self.jobs.setCurrentRow(0)
 
     def select_job(self,index):
