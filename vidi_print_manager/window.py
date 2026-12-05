@@ -174,6 +174,20 @@ class MainWindow(QMainWindow):
         self.file_info.setStyleSheet("color:#64748b")
         preview_header.addWidget(self.file_info)
         pl.addLayout(preview_header)
+        crop_row = QHBoxLayout()
+        auto = self._button("Auto crop document")
+        auto.clicked.connect(lambda: self.correct_image("document"))
+        crop_row.addWidget(auto)
+        card_crop = self._button("Auto crop ID card", True)
+        card_crop.clicked.connect(lambda: self.correct_image("card"))
+        crop_row.addWidget(card_crop)
+        rotate_left = self._button("Rotate left")
+        rotate_left.clicked.connect(lambda: self.rotate_image(-90))
+        crop_row.addWidget(rotate_left)
+        rotate_right = self._button("Rotate right")
+        rotate_right.clicked.connect(lambda: self.rotate_image(90))
+        crop_row.addWidget(rotate_right)
+        pl.addLayout(crop_row)
         self.preview = QLabel("Incoming document preview\n\nAdd a file or save a WhatsApp attachment into the watched folder.")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(340,420)
@@ -194,20 +208,6 @@ class MainWindow(QMainWindow):
         self.crop_message.setWordWrap(True)
         self.crop_message.setStyleSheet("color:#64748b")
         pl.addWidget(self.crop_message)
-        crop_row = QHBoxLayout()
-        auto = self._button("✧ Auto crop / straighten")
-        auto.clicked.connect(lambda: self.correct_image("document"))
-        crop_row.addWidget(auto)
-        card_crop = self._button("ID card auto crop")
-        card_crop.clicked.connect(lambda: self.correct_image("card"))
-        crop_row.addWidget(card_crop)
-        rotate_left = self._button("↶ Rotate")
-        rotate_left.clicked.connect(lambda: self.rotate_image(-90))
-        crop_row.addWidget(rotate_left)
-        rotate_right = self._button("Rotate ↷")
-        rotate_right.clicked.connect(lambda: self.rotate_image(90))
-        crop_row.addWidget(rotate_right)
-        pl.addLayout(crop_row)
         columns.addWidget(preview_panel)
 
         # Print options panel
@@ -552,7 +552,10 @@ class MainWindow(QMainWindow):
         output = PROCESSED / (Path(source).stem + "_auto_idcard.jpg")
         ok, message = auto_correct(str(source), str(output), mode="auto")
         if not ok or not output.exists():
-            # No reliable ID-card outline: keep the original untouched.
+            # No reliable ID-card outline: keep the original untouched and explain why.
+            if self.current and Path(self.current) == Path(source):
+                self.crop_message.setText(message + " Use a straight, glare-free photo with all four card edges visible.")
+                self.statusBar().showMessage("Automatic ID-card crop was not detected; original image retained.")
             return
         # Avoid applying an old job's result to a newer selection.
         if not self.current or Path(self.current) != Path(source):
@@ -642,6 +645,7 @@ class MainWindow(QMainWindow):
             if pdf_source:
                 msg += f" Cropped PDF page {self.pdf_page_index + 1} is now the print preview."
         self.crop_message.setText(msg + " Original file remains unchanged.")
+        self.statusBar().showMessage(msg)
 
     def apply_enhancement(self):
         if not self.current or self.current.suffix.lower() == ".pdf":
