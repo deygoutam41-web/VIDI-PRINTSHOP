@@ -7,14 +7,24 @@ ID1_ASPECT = 85.60 / 53.98
 
 
 def order_points(points):
-    """Return four points ordered as top-left, top-right, bottom-right, bottom-left."""
+    """Order four convex corners cyclically, including cards rotated in the photo.
+
+    Sorting by angle around the centre avoids the crossed-corner failures that
+    the usual min/max(sum/difference) shortcut can produce on rotated cards.
+    The order is clockwise in image coordinates and starts at the top-left-most
+    corner for a stable preview.
+    """
     pts = np.asarray(points, dtype="float32").reshape(4, 2)
-    rect = np.zeros((4, 2), dtype="float32")
-    sums = pts.sum(axis=1)
-    diffs = np.diff(pts, axis=1).reshape(-1)
-    rect[0], rect[2] = pts[np.argmin(sums)], pts[np.argmax(sums)]
-    rect[1], rect[3] = pts[np.argmin(diffs)], pts[np.argmax(diffs)]
-    return rect
+    if not np.isfinite(pts).all():
+        raise ValueError("Card corners contain invalid coordinates.")
+    centre = pts.mean(axis=0)
+    angles = np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0])
+    ordered = pts[np.argsort(angles)]
+    signed_area = cv2.contourArea(ordered.reshape(-1, 1, 2), oriented=True)
+    if signed_area < 0:
+        ordered = ordered[[0, 3, 2, 1]]
+    start = int(np.argmin(ordered[:, 0] + ordered[:, 1]))
+    return np.roll(ordered, -start, axis=0).astype("float32")
 
 
 def _candidate_metrics(points):
@@ -28,7 +38,20 @@ def _candidate_metrics(points):
     mean_height = (left + right) / 2.0
     ratio = max(mean_width, mean_height) / max(1.0, min(mean_width, mean_height))
     area = abs(float(cv2.contourArea(pts.reshape(-1, 1, 2))))
-    return pts, area, ratio, mean_width, mean_height
+    opposite_side_balance = (
+        min(top, bottom) / max(1.0, max(top, bottom))
+    ) * (
+        min(left, right) / max(1.0, max(left, right))
+    )
+    angles = []
+    for index in range(4):
+        previous = pts[(index - 1) % 4] - pts[index]
+        following = pts[(index + 1) % 4] - pts[index]
+        denominator = max(1.0, float(np.linalg.norm(previous) * np.linalg.norm(following)))
+        cosine = float(np.clip(np.dot(previous, following) / denominator, -1.0, 1.0))
+        angles.append(float(np.degrees(np.arccos(cosine))))
+    angle_ok = all(25.0 <= angle <= 155.0 for angle in angles)
+    return pts, area, ratio, mean_width, mean_height, opposite_side_balance, angle_ok
 
 
 def _edge_masks(gray):
@@ -93,14 +116,14 @@ def _quad_candidates(image):
                     continue
 
                 points = order_points(polygon.reshape(4, 2) / scale)
-                points, area, ratio, mean_width, mean_height = _candidate_metrics(points)
+                points, area, ratio, mean_width, mean_height, side_balance, angle_ok = _candidate_metrics(points)
                 original_area = area
                 if min(mean_width, mean_height) < 40:
                     continue
                 area_fraction = original_area / float(h * w)
                 if area_fraction < 0.004 or area_fraction > 0.97:
                     continue
-                if not (1.22 <= ratio <= 2.15):
+                if not (1.28 <= ratio <= 2.05) or not angle_ok or side_balance < 0.30:
                     continue
 
                 # Ignore any quadrilateral whose corners all sit on the photo
@@ -125,6 +148,7 @@ def _quad_candidates(image):
                     "ratio": ratio,
                     "width": mean_width,
                     "height": mean_height,
+                    "side_balance": side_balance,
                 })
                 break
 
@@ -139,12 +163,12 @@ def _choose_card_candidate(image, candidates):
     scored = []
     for candidate in candidates:
         ratio_error = abs(np.log(candidate["ratio"] / ID1_ASPECT))
-        ratio_score = float(np.exp(-4.8 * ratio_error))
+        ratio_score = float(np.exp(-5.2 * ratio_error))
         area_fraction = candidate["area_fraction"]
 
-        # Prefer a visible, substantial card but avoid automatically selecting
-        # the full sheet/photo boundary when a smaller card-shaped contour exists.
-        area_score = float(np.sqrt(max(0.0, min(area_fraction, 0.90))))
+        # Cap area contribution so a large background rectangle cannot win
+        # merely because it occupies more of the photograph than the card.
+        area_score = float(np.sqrt(max(0.0, min(area_fraction, 0.45))))
         edge_margin = min(
             candidate["points"][:, 0].min() / max(1.0, w),
             candidate["points"][:, 1].min() / max(1.0, h),
@@ -152,7 +176,8 @@ def _choose_card_candidate(image, candidates):
             (h - candidate["points"][:, 1].max()) / max(1.0, h),
         )
         margin_score = 0.82 + 0.18 * min(1.0, max(0.0, edge_margin) * 5.0)
-        score = ratio_score * area_score * margin_score
+        geometry_score = 0.72 + 0.28 * candidate["side_balance"]
+        score = ratio_score * area_score * margin_score * geometry_score
         scored.append((score, candidate))
 
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -177,21 +202,23 @@ def detect_card_corners(source: str):
         return None, "Image could not be opened."
     candidates = _quad_candidates(image)
     best, confidence = _choose_card_candidate(image, candidates)
-    if best is None or confidence < 0.12:
+    if best is None or confidence < 0.14:
         return None, "Card edges could not be identified reliably. Original image was preserved."
     return best["points"], "Four ID-card corners detected automatically."
 
 
 def _warp(image, points, card=False):
-    points, _, _, mean_width, mean_height = _candidate_metrics(points)
+    points, _, _, mean_width, mean_height, _, angle_ok = _candidate_metrics(points)
     if min(mean_width, mean_height) < 40:
         raise ValueError("The detected crop is too small.")
+    if not angle_ok:
+        raise ValueError("The detected corners do not form a safe rectangular crop.")
 
     if card:
-        # Order a portrait photo's detected corners into landscape orientation.
+        # If the card is photographed in portrait orientation, rotate the
+        # cyclic corner sequence so the longer card edges become the output width.
         if mean_height > mean_width:
-            tl, tr, br, bl = points
-            points = np.array([bl, tl, tr, br], dtype="float32")
+            points = points[[3, 0, 1, 2]]
             mean_width, mean_height = mean_height, mean_width
 
         # ID-1 physical aspect is 85.60 x 53.98 mm. Use the observed average
@@ -227,7 +254,7 @@ def auto_correct(source: str, destination: str, mode="document"):
 
     if mode in ("card", "auto"):
         chosen, confidence = _choose_card_candidate(image, candidates)
-        if chosen is None or confidence < 0.12:
+        if chosen is None or confidence < 0.14:
             return False, (
                 "ID-card corners were not clear enough for a safe automatic crop. "
                 "The original photo was preserved. Take a straight, glare-free photo "
