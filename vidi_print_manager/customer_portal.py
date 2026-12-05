@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse
 
 MAX_FILE_BYTES = 40 * 1024 * 1024
@@ -167,7 +167,7 @@ def create_app(inbox_dir: str | Path, token: str, shop_name: str):
         sidecar.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     @app.get("/", response_class=HTMLResponse)
-    def customer_page(token_query: str = ""):
+    def customer_page(token_query: str = Query(default="", alias="token")):
         # Accept ?token=... from QR code. Parameter name differs from POST field.
         check_token(token_query)
         return HTMLResponse(_page(shop_name))
