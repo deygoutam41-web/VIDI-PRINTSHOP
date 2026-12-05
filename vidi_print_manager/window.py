@@ -27,6 +27,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Vidi Print Manager")
         self.resize(1600, 900)
         self.setMinimumSize(1200, 720)
+        self.portal_server = None
+        self.portal_thread = None
+        self.portal_url = None
+        self.portal_token = None
         self.current = None
         self.corrected = None
         self.rows = []
@@ -117,6 +121,9 @@ class MainWindow(QMainWindow):
         add = self._button("+ Add file", True)
         add.clicked.connect(self.choose_files)
         header.addWidget(add)
+        android_upload = self._button("Android Upload")
+        android_upload.clicked.connect(self.open_customer_upload)
+        header.addWidget(android_upload)
         wl.addLayout(header)
 
         columns = QSplitter(Qt.Horizontal)
@@ -672,6 +679,67 @@ class MainWindow(QMainWindow):
         ok,msg = print_file(str(print_path),selected)
         QMessageBox.information(self,"Print",msg)
 
+    def open_customer_upload(self):
+        """Start a temporary local upload portal and display its QR code."""
+        try:
+            if not self.portal_server:
+                from .customer_portal import start_customer_portal
+                shop_name = str(self.settings.get("shop_name", "Vidi Print Shop"))
+                self.portal_server, self.portal_thread, self.portal_url, self.portal_token = start_customer_portal(INBOX, shop_name)
+                self.connection.setText("● Android upload portal active")
+                self.connection.setToolTip(self.portal_url)
+                self.statusBar().showMessage("Customer upload portal running on the shop Wi-Fi.")
+            from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QApplication
+            import io
+            import qrcode
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Android customer upload")
+            dialog.setMinimumWidth(430)
+            layout = QVBoxLayout(dialog)
+            heading = QLabel("Scan this QR code using the customer's phone")
+            heading.setStyleSheet("font-size:17px;font-weight:700")
+            layout.addWidget(heading)
+            explanation = QLabel(
+                "Connect the phone and this shop PC to the same Wi-Fi. "
+                "The customer can upload Xerox documents or submit ID card front and back. "
+                "The upload link stays active only while this desktop app is open."
+            )
+            explanation.setWordWrap(True)
+            explanation.setStyleSheet("color:#64748b;padding:5px 0")
+            layout.addWidget(explanation)
+            qr_image = qrcode.make(self.portal_url)
+            image_data = io.BytesIO()
+            qr_image.save(image_data, format="PNG")
+            qr_pixmap = QPixmap()
+            qr_pixmap.loadFromData(image_data.getvalue(), "PNG")
+            qr_label = QLabel()
+            qr_label.setAlignment(Qt.AlignCenter)
+            qr_label.setPixmap(qr_pixmap.scaled(280, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            layout.addWidget(qr_label)
+            link = QLineEdit(self.portal_url)
+            link.setReadOnly(True)
+            layout.addWidget(link)
+            buttons = QHBoxLayout()
+            copy = self._button("Copy upload link")
+            copy.clicked.connect(lambda: QApplication.clipboard().setText(self.portal_url))
+            buttons.addWidget(copy)
+            close = self._button("Close")
+            close.clicked.connect(dialog.accept)
+            buttons.addWidget(close)
+            layout.addLayout(buttons)
+            dialog.exec()
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Android upload",
+                "Could not start the customer upload portal.\n\n"
+                f"{exc}\n\nCheck that the shop PC is connected to Wi-Fi and that "
+                "Windows Firewall allows Vidi Print Manager on a private network."
+            )
+
     def closeEvent(self,event):
         self.watcher.stop()
+        if self.portal_server:
+            self.portal_server.should_exit = True
+        if self.portal_thread and self.portal_thread.is_alive():
+            self.portal_thread.join(timeout=3)
         event.accept()
