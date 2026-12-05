@@ -1,6 +1,9 @@
 from pathlib import Path
+
 import cv2
 import numpy as np
+
+ID1_ASPECT = 85.60 / 53.98
 
 
 def order_points(points):
@@ -14,169 +17,244 @@ def order_points(points):
     return rect
 
 
-def _quad_candidates(image):
-    """Find quadrilateral candidates using several edge maps and threshold passes."""
-    h, w = image.shape[:2]
-    scale = min(1.0, 1800.0 / max(h, w))
-    work = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else image.copy()
-    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
-    gray = cv2.bilateralFilter(gray, 9, 55, 55)
+def _candidate_metrics(points):
+    pts = order_points(points)
+    tl, tr, br, bl = pts
+    top = float(np.linalg.norm(tr - tl))
+    bottom = float(np.linalg.norm(br - bl))
+    right = float(np.linalg.norm(br - tr))
+    left = float(np.linalg.norm(bl - tl))
+    mean_width = (top + bottom) / 2.0
+    mean_height = (left + right) / 2.0
+    ratio = max(mean_width, mean_height) / max(1.0, min(mean_width, mean_height))
+    area = abs(float(cv2.contourArea(pts.reshape(-1, 1, 2))))
+    return pts, area, ratio, mean_width, mean_height
 
+
+def _edge_masks(gray):
+    """Create complementary masks to handle light/dark cards and uneven lighting."""
     masks = []
-    # Multiple edge thresholds help with both light and dark card borders.
-    for low, high in ((20, 75), (35, 120), (55, 170)):
-        masks.append(cv2.Canny(gray, low, high))
-    # Adaptive threshold helps when the background lighting is uneven.
+    denoised = cv2.bilateralFilter(gray, 9, 55, 55)
+    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+    enhanced = clahe.apply(denoised)
+
+    for source in (denoised, enhanced):
+        for low, high in ((18, 65), (28, 95), (40, 135), (60, 180)):
+            masks.append(cv2.Canny(source, low, high, L2gradient=True))
+
     adaptive = cv2.adaptiveThreshold(
-        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-        cv2.THRESH_BINARY, 41, 9
+        enhanced, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY, 41, 7
     )
     masks.extend((adaptive, cv2.bitwise_not(adaptive)))
 
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    # Morphological gradient recovers weak card boundaries without depending
+    # on one Canny threshold.
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    gradient = cv2.morphologyEx(enhanced, cv2.MORPH_GRADIENT, kernel)
+    _, gradient_binary = cv2.threshold(
+        gradient, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    )
+    masks.append(gradient_binary)
+    return masks
+
+
+def _quad_candidates(image):
+    """Detect four-corner card candidates across several edge/threshold passes."""
+    h, w = image.shape[:2]
+    scale = min(1.0, 1800.0 / max(h, w))
+    work = (
+        cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        if scale < 1 else image.copy()
+    )
+    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
+    image_area = float(work.shape[0] * work.shape[1])
+    close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
     candidates = []
     seen = set()
-    scaled_area = work.shape[0] * work.shape[1]
 
-    for mask in masks:
-        closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
-        closed = cv2.dilate(closed, kernel, iterations=1)
-        contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:160]:
-            area = cv2.contourArea(contour)
-            if area < scaled_area * 0.006 or area > scaled_area * 0.97:
+    for mask in _edge_masks(gray):
+        closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, close_kernel, iterations=2)
+        closed = cv2.dilate(closed, None, iterations=1)
+        contours, _ = cv2.findContours(
+            closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:180]:
+            contour_area = float(cv2.contourArea(contour))
+            if contour_area < image_area * 0.003 or contour_area > image_area * 0.985:
                 continue
+
             perimeter = cv2.arcLength(contour, True)
-            for epsilon in (0.010, 0.015, 0.022, 0.030, 0.040):
+            # A range of epsilon values covers sharp and rounded card corners.
+            for epsilon in (0.008, 0.012, 0.018, 0.025, 0.035, 0.050, 0.070):
                 polygon = cv2.approxPolyDP(contour, epsilon * perimeter, True)
                 if len(polygon) != 4 or not cv2.isContourConvex(polygon):
                     continue
-                pts = order_points(polygon.reshape(4, 2) / scale)
-                tl, tr, br, bl = pts
-                width = max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))
-                height = max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))
-                if min(width, height) < 35:
+
+                points = order_points(polygon.reshape(4, 2) / scale)
+                points, area, ratio, mean_width, mean_height = _candidate_metrics(points)
+                original_area = area
+                if min(mean_width, mean_height) < 40:
                     continue
-                ratio = max(width, height) / max(1.0, min(width, height))
-                original_area = area / (scale * scale)
-                # Deduplicate nearly identical quadrilaterals found by multiple masks.
-                key = tuple(np.round(pts.reshape(-1) / 12).astype(int).tolist())
+                area_fraction = original_area / float(h * w)
+                if area_fraction < 0.004 or area_fraction > 0.97:
+                    continue
+                if not (1.22 <= ratio <= 2.15):
+                    continue
+
+                # Ignore any quadrilateral whose corners all sit on the photo
+                # boundary; those are often the image itself, not the card.
+                border_margin_x = max(3.0, w * 0.004)
+                border_margin_y = max(3.0, h * 0.004)
+                at_left = np.all(points[:, 0] <= border_margin_x)
+                at_right = np.all(points[:, 0] >= w - border_margin_x)
+                at_top = np.all(points[:, 1] <= border_margin_y)
+                at_bottom = np.all(points[:, 1] >= h - border_margin_y)
+                if (at_left or at_right) and (at_top or at_bottom):
+                    continue
+
+                key = tuple(np.round(points.reshape(-1) / 8).astype(int).tolist())
                 if key in seen:
                     break
                 seen.add(key)
-                candidates.append((pts, original_area, ratio, width, height))
+                candidates.append({
+                    "points": points,
+                    "area": original_area,
+                    "area_fraction": area_fraction,
+                    "ratio": ratio,
+                    "width": mean_width,
+                    "height": mean_height,
+                })
                 break
 
     return candidates
 
 
+def _choose_card_candidate(image, candidates):
+    if not candidates:
+        return None, 0.0
+
+    h, w = image.shape[:2]
+    scored = []
+    for candidate in candidates:
+        ratio_error = abs(np.log(candidate["ratio"] / ID1_ASPECT))
+        ratio_score = float(np.exp(-4.8 * ratio_error))
+        area_fraction = candidate["area_fraction"]
+
+        # Prefer a visible, substantial card but avoid automatically selecting
+        # the full sheet/photo boundary when a smaller card-shaped contour exists.
+        area_score = float(np.sqrt(max(0.0, min(area_fraction, 0.90))))
+        edge_margin = min(
+            candidate["points"][:, 0].min() / max(1.0, w),
+            candidate["points"][:, 1].min() / max(1.0, h),
+            (w - candidate["points"][:, 0].max()) / max(1.0, w),
+            (h - candidate["points"][:, 1].max()) / max(1.0, h),
+        )
+        margin_score = 0.82 + 0.18 * min(1.0, max(0.0, edge_margin) * 5.0)
+        score = ratio_score * area_score * margin_score
+        scored.append((score, candidate))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    best_score, best = scored[0]
+
+    # Prefer a more card-shaped nested contour when the largest candidate is
+    # likely to be the paper/table edge surrounding the actual ID.
+    for score, candidate in scored[1:]:
+        if candidate["area_fraction"] < best["area_fraction"] * 0.72:
+            if candidate["ratio"] and abs(np.log(candidate["ratio"] / ID1_ASPECT)) < 0.055:
+                if score >= best_score * 0.82:
+                    best_score, best = score, candidate
+                    break
+
+    return best, float(best_score)
+
+
 def detect_card_corners(source: str):
-    """Detect card corners. Return None when evidence is weak rather than guessing."""
+    """Return the automatically detected four corners and a confidence message."""
     image = cv2.imread(str(source))
     if image is None:
         return None, "Image could not be opened."
-    h, w = image.shape[:2]
     candidates = _quad_candidates(image)
-    card_candidates = [
-        c for c in candidates
-        if 1.25 <= c[2] <= 2.05 and (h * w * 0.012) <= c[1] <= (h * w * 0.92)
-    ]
-    if not card_candidates:
-        return None, "Automatic detection was not confident. Drag the four crop handles to the card edges."
-    best = max(
-        card_candidates,
-        key=lambda c: (c[1] / (h * w)) * np.exp(-abs(c[2] - 1.586) * 1.5)
-    )
-    return best[0], "Four card corners detected. Check the crop handles before applying."
+    best, confidence = _choose_card_candidate(image, candidates)
+    if best is None or confidence < 0.12:
+        return None, "Card edges could not be identified reliably. Original image was preserved."
+    return best["points"], "Four ID-card corners detected automatically."
 
 
 def _warp(image, points, card=False):
-    pts = order_points(points)
-    tl, tr, br, bl = pts
-    width = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
-    height = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
-    if width < 60 or height < 40:
-        raise ValueError("Selected crop is too small. Move the handles onto the four card corners.")
+    points, _, _, mean_width, mean_height = _candidate_metrics(points)
+    if min(mean_width, mean_height) < 40:
+        raise ValueError("The detected crop is too small.")
 
-    # Normalize ID cards to landscape, including images photographed in portrait.
-    if card and height > width:
-        pts = np.array([bl, tl, tr, br], dtype="float32")
-        width, height = height, width
+    if card:
+        # Order a portrait photo's detected corners into landscape orientation.
+        if mean_height > mean_width:
+            tl, tr, br, bl = points
+            points = np.array([bl, tl, tr, br], dtype="float32")
+            mean_width, mean_height = mean_height, mean_width
+
+        # ID-1 physical aspect is 85.60 x 53.98 mm. Use the observed average
+        # edge lengths while enforcing that ratio for reliable actual-size output.
+        out_width = int(max(mean_width, mean_height * ID1_ASPECT))
+        out_height = int(round(out_width / ID1_ASPECT))
+    else:
+        out_width = int(max(mean_width, 1))
+        out_height = int(max(mean_height, 1))
+
+    if out_width < 60 or out_height < 40:
+        raise ValueError("The detected crop is too small.")
 
     target = np.array(
-        [[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]],
+        [[0, 0], [out_width - 1, 0],
+         [out_width - 1, out_height - 1], [0, out_height - 1]],
         dtype="float32"
     )
-    transform = cv2.getPerspectiveTransform(pts, target)
+    transform = cv2.getPerspectiveTransform(points.astype("float32"), target)
     return cv2.warpPerspective(
-        image, transform, (width, height),
-        flags=cv2.INTER_CUBIC,
-        borderMode=cv2.BORDER_REPLICATE
+        image, transform, (out_width, out_height),
+        flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE
     )
-
-
-def crop_from_points(source: str, destination: str, points, card=True):
-    """Perspective-correct an image from explicit four-corner coordinates."""
-    image = cv2.imread(str(source))
-    if image is None:
-        return False, "Unsupported or unreadable image."
-    try:
-        pts = np.asarray(points, dtype="float32").reshape(4, 2)
-        h, w = image.shape[:2]
-        if np.any(pts[:, 0] < 0) or np.any(pts[:, 0] > w) or np.any(pts[:, 1] < 0) or np.any(pts[:, 1] > h):
-            return False, "Crop handles must stay inside the image."
-        corrected = _warp(image, pts, card=card)
-    except Exception as exc:
-        return False, f"Could not apply the four-corner crop: {exc}"
-    out = Path(destination)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(out), corrected, [cv2.IMWRITE_JPEG_QUALITY, 96]):
-        return False, "Could not save corrected image."
-    return True, "All four selected corners were perspective-corrected. Inspect before printing."
 
 
 def auto_correct(source: str, destination: str, mode="document"):
     image = cv2.imread(str(source))
     if image is None:
         return False, "Unsupported or unreadable image."
+
     candidates = _quad_candidates(image)
     h, w = image.shape[:2]
-    chosen = None
 
     if mode in ("card", "auto"):
-        card_candidates = [
-            c for c in candidates
-            if 1.25 <= c[2] <= 2.05
-            and (h * w * 0.012) <= c[1] <= (h * w * 0.92)
-        ]
-        if card_candidates:
-            chosen = max(
-                card_candidates,
-                key=lambda c: (c[1] / (h * w)) * np.exp(-abs(c[2] - 1.586) * 1.5)
+        chosen, confidence = _choose_card_candidate(image, candidates)
+        if chosen is None or confidence < 0.12:
+            return False, (
+                "ID-card corners were not clear enough for a safe automatic crop. "
+                "The original photo was preserved. Take a straight, glare-free photo "
+                "with the complete card visible against a contrasting background."
             )
-        elif mode == "card":
-            return False, "Card edges not clear enough for safe automatic cropping. Use the four-corner adjustment tool."
-
-    if chosen is None:
-        page_candidates = [c for c in candidates if c[1] > h * w * 0.10]
+    else:
+        page_candidates = [
+            item for item in candidates
+            if item["area_fraction"] >= 0.10
+        ]
         if page_candidates:
-            chosen = max(page_candidates, key=lambda c: c[1])
-        elif candidates and mode != "auto":
-            chosen = max(candidates, key=lambda c: c[1])
+            chosen = max(page_candidates, key=lambda item: item["area"])
         else:
-            return False, "No reliable boundary detected. Original image was preserved."
+            return False, "No reliable document boundary detected. Original image was preserved."
 
     try:
-        corrected = _warp(image, chosen[0], card=(mode == "card"))
+        corrected = _warp(image, chosen["points"], card=(mode in ("card", "auto")))
     except Exception as exc:
         return False, f"Could not straighten detected boundary: {exc}"
 
     out = Path(destination)
     out.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(out), corrected, [cv2.IMWRITE_JPEG_QUALITY, 96]):
+    if not cv2.imwrite(str(out), corrected, [cv2.IMWRITE_JPEG_QUALITY, 97]):
         return False, "Could not save corrected image."
-    label = "ID card" if mode in ("card", "auto") and 1.25 <= chosen[2] <= 2.05 else "Document"
-    return True, f"{label} detected and perspective-straightened. Inspect before printing."
+
+    label = "ID card" if mode in ("card", "auto") else "Document"
+    return True, f"{label} automatically cropped corner-to-corner and straightened. Inspect before printing."
 
 
 def enhance_image(source: str, destination: str, brightness=0, sharpness=0, automatic=False):
@@ -198,6 +276,6 @@ def enhance_image(source: str, destination: str, brightness=0, sharpness=0, auto
         result = cv2.addWeighted(result, 1.0 + amount, blurred, -amount, 0)
     out = Path(destination)
     out.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(out), result, [cv2.IMWRITE_JPEG_QUALITY, 96]):
+    if not cv2.imwrite(str(out), result, [cv2.IMWRITE_JPEG_QUALITY, 97]):
         return False, "Could not save enhanced image."
     return True, "Image enhancement applied. Original file remains unchanged."
