@@ -31,6 +31,7 @@ class MainWindow(QMainWindow):
         self.portal_thread = None
         self.portal_url = None
         self.portal_token = None
+        self.auto_card_checked = set()
         self.current = None
         self.corrected = None
         self.rows = []
@@ -537,6 +538,33 @@ class MainWindow(QMainWindow):
             self.page_from.setEnabled(False)
             self.page_to.setEnabled(False)
             self.show_image(p)
+            # Check every newly selected image automatically. If a card is
+            # confidently detected, replace only the preview/print source with
+            # the perspective-corrected copy; preserve the original file.
+            image_key = str(p.resolve())
+            if image_key not in self.auto_card_checked:
+                self.auto_card_checked.add(image_key)
+                QTimer.singleShot(80, lambda source=p: self._auto_detect_id_card(source))
+
+    def _auto_detect_id_card(self, source):
+        if not source or not Path(source).is_file():
+            return
+        output = PROCESSED / (Path(source).stem + "_auto_idcard.jpg")
+        ok, message = auto_correct(str(source), str(output), mode="auto")
+        if not ok or not output.exists():
+            # No reliable ID-card outline: keep the original untouched.
+            return
+        # Avoid applying an old job's result to a newer selection.
+        if not self.current or Path(self.current) != Path(source):
+            return
+        self.corrected = output
+        self.active_image = output
+        self.show_image(output)
+        self.crop_message.setText(
+            "ID card automatically detected, cropped corner-to-corner and straightened. "
+            "Original image preserved. " + message
+        )
+        self.statusBar().showMessage("Automatic ID-card crop completed. Review the result before printing.")
 
     def show_pdf_page(self):
         """Render one PDF page for preview; leave the original PDF untouched."""
