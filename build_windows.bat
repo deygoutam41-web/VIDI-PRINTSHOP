@@ -40,12 +40,12 @@ if errorlevel 1 goto failed
 
 echo.
 echo Checking imports...
-".venv\Scripts\python.exe" -c "import PySide6, cv2, numpy, watchdog; print('Core imports OK')"
+".venv\Scripts\python.exe" -c "import PySide6, cv2, numpy, watchdog, fastapi, uvicorn, qrcode, multipart; print('Core imports OK')"
 if errorlevel 1 goto failed
 
 echo.
 echo Building Windows application...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 --collect-all pymupdf run_vidi.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 --collect-all pymupdf --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all qrcode --collect-all multipart run_vidi.py
 if errorlevel 1 goto failed
 
 echo.
