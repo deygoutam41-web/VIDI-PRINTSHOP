@@ -231,21 +231,21 @@ def create_app(inbox_dir: str | Path, token: str, shop_name: str):
                 try:
                     import fitz
                     page_width, page_height = 595.276, 841.890
-                    card_width, card_height = 86 * 72 / 25.4, 54 * 72 / 25.4
+                    card_width, card_height = 85.60 * 72 / 25.4, 53.98 * 72 / 25.4
                     x = (page_width - card_width) / 2
                     y_positions = [205.0, 485.0]
                     document = fitz.open()
                     page = document.new_page(width=page_width, height=page_height)
                     for label, image_path, y in zip(("FRONT", "BACK"), corrected, y_positions):
                         rect = fitz.Rect(x, y, x + card_width, y + card_height)
-                        page.insert_image(rect, filename=str(image_path), keep_proportion=True)
+                        page.insert_image(rect, filename=str(image_path), keep_proportion=False)
                         page.draw_rect(rect, color=(0.35, 0.42, 0.52), width=0.5)
                         page.insert_text((x, y - 6), label, fontsize=7, color=(0.35, 0.42, 0.52))
                     pdf_path = inbox / f"ID_{job_id}_{customer_slug}_FRONT_BACK_A4.pdf"
                     document.save(pdf_path)
                     document.close()
                     save_metadata(pdf_path, {**meta, "files": [str(p) for p in saved_raw], "auto_crop": "success"})
-                    return {"job_id": job_id, "saved": [pdf_path.name], "message": "Both sides were corner-cropped and placed on one A4 sheet. The shop will inspect the preview before printing."}
+                    return {"job_id": job_id, "saved": [pdf_path.name], "message": "Both sides were automatically cropped to the card edges and placed on one A4 sheet at 85.60 × 53.98 mm each. Inspect the preview before printing."}
                 except Exception as exc:
                     crop_errors.append(f"A4 layout failed: {exc}")
 
