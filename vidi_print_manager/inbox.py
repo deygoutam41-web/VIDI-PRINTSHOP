@@ -20,11 +20,11 @@ class FolderWatcher(QObject):
     def __init__(self):
         super().__init__()
         self.observer = None
-    def start(self, folder):
+    def start(self, folder, recursive=False):
         self.stop()
         Path(folder).mkdir(parents=True, exist_ok=True)
         self.observer = Observer()
-        self.observer.schedule(_Handler(self.received.emit), str(folder), recursive=False)
+        self.observer.schedule(_Handler(self.received.emit), str(folder), recursive=recursive)
         self.observer.start()
     def stop(self):
         if self.observer:
