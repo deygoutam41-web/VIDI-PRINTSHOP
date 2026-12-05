@@ -1,48 +1,44 @@
 # Vidi Print Manager
 
-Independent Windows desktop print workstation for print and Xerox shops.
+Windows-first print and Xerox shop workstation with a customer upload portal on the shop's local Wi-Fi.
 
-## First milestone
-- Local watched inbox for PDFs and images saved from WhatsApp Desktop.
-- Optional WhatsApp Business Cloud API relay client for automatic incoming image/PDF intake after Meta Coexistence onboarding.\n- Optional WhatsApp Business Cloud API relay client for automatic incoming image/PDF intake after Meta Coexistence onboarding.
-- Manual file selection.
-- Image preview with automatic page-edge detection and perspective correction.
-- Windows installed-printer discovery.
-- Operator-confirmed printing through the Windows print handler.
-- SQLite local job history.
+## Current features
+- Windows desktop app with a watched local inbox, PDF/image preview and page navigation.
+- Manual file import and optional official WhatsApp Business Cloud API relay (after Meta Coexistence onboarding).
+- Automatic image/document edge correction and ID-card perspective crop, with the original preserved.
+- Automatic image enhancement controls.
+- Installed Windows printer discovery and operator-confirmed printing through the Windows print handler.
+- SQLite local history.
+- Android customer upload portal: open **Android Upload** in the desktop app, show the QR code, and let customers upload Xerox documents or separate ID-card front/back photos from a phone on the same Wi-Fi.
+- ID-card front/back auto-crop attempt and A4 PDF creation at approximately 86 × 54 mm per side. When corner detection is uncertain, the original front and back images are preserved separately for staff review.
 
-## Requirements
-- Windows 10/11 64-bit
-- Python 3.14 (64-bit)
-- Printers installed in Windows
+## Build on Windows
+- Windows 10/11, 64-bit.
+- Python 3.14 (64-bit) and installed printer drivers.
 
-## Build the Windows application
+1. Download this repository using **Code → Download ZIP** and extract it to a normal folder.
+2. Run `build_windows.bat`.
+3. After a successful build, open `dist\VidiPrintManager\VidiPrintManager.exe`.
 
-A GitHub Actions workflow is included at Actions → Build Windows EXE. Run it manually or push a change to the desktop source files; download the `VidiPrintManager-Windows` artifact from a successful run. The workflow compiles the Python sources and packages the Windows application folder as a ZIP.
-\n\nA GitHub Actions workflow is included at Actions → Build Windows EXE. Run it manually or push a change to the desktop source files; download the `VidiPrintManager-Windows` artifact from a successful run. The workflow compiles the Python sources and packages the Windows application folder as a ZIP.\n
-1. Download the repository using **Code → Download ZIP**.
-2. Extract the ZIP completely to a normal folder, for example `C:\\Vidi-Printshop`.
-3. Confirm Python 3.14 is installed by running `py -0p` in Command Prompt.
-4. Open the extracted project folder and double-click `build_windows.bat`.
-5. The script selects Python 3.14, installs compatible dependencies, checks core imports, and builds the app.
-6. Find the executable at `dist\\VidiPrintManager\\VidiPrintManager.exe`.
+The GitHub Actions workflow also builds a Windows ZIP artifact for pushes to `main` and `feature/**`, and can be run manually from Actions.
 
-Do not run the batch file from a ZIP preview. Extract the full project first. The build script changes to its own directory and checks for `requirements.txt`.
+## Android customer upload
+1. Start Vidi Print Manager on the shop PC.
+2. Connect the PC and customer's Android phone to the same private Wi-Fi network.
+3. Click **Android Upload**.
+4. Show the QR code to the customer. The customer scans it, enters their name, chooses Xerox or ID Card, and submits the file(s).
+5. Uploaded files appear in the desktop app's incoming queue.
 
-## WhatsApp workflow status
-The first version watches a local Inbox folder. Save/download customer documents from WhatsApp Desktop into `Documents\\Vidi Print Manager\\Inbox` and they appear in the app. Direct QR account linking and automatic media retrieval are not implemented yet. A production connection should use the official WhatsApp Business Platform Cloud API, approved Embedded Signup/Coexistence where eligible, verified webhooks, and secure media retrieval. Do not automate WhatsApp Web sessions or scrape session cookies.
+The upload server runs on the shop PC and binds to its LAN interface. A random session token is embedded in the QR URL; it changes each time the portal is started. The server stops when the desktop app closes. Windows Firewall may ask whether to allow the app on a private network. Do not allow it on public networks. If the phone cannot open the page, verify both devices are on the same Wi-Fi and that the router does not isolate wireless clients.
 
-## Limitations
-Printer settings such as paper size, duplex, colour mode and copies are driver-specific. The current foundation opens the OS print handler; verify settings in the driver dialog. Automatic crop can fail on low-contrast or cluttered photos; inspect corrected previews. The original file is never overwritten. This is an early development build and has not yet been validated on the shop's specific printer models.
+For sensitive documents, use only a trusted private network. The portal is intended for use inside the shop; it is not an internet-hosted customer service.
 
+## WhatsApp
+The desktop app watches `Documents\Vidi Print Manager\Inbox` for supported files saved from WhatsApp Desktop. The optional WhatsApp Business relay requires a Meta app, eligible Coexistence onboarding, HTTPS hosting and server-side credentials. It is not enabled automatically. Do not automate WhatsApp Web or scrape session cookies.
 
-## Online browser edition
-
-An initial browser-based version is available alongside the Windows desktop application. See [ONLINE_README.md](ONLINE_README.md) for local run and cloud deployment instructions.
-
-- Browser workspace with incoming file list and preview.
-- Manual PDF/image uploads.
-- Server-side image and ID-card auto-crop.
-- Browser print dialog for the printer connected to the shop computer.
-
-The online edition is a separate service. WhatsApp Cloud API intake and a secure local print bridge are not connected yet. Do not deploy without setting a strong `VIDI_ADMIN_PASSWORD`, HTTPS, and persistent storage.
+## Important limitations
+- Android upload is LAN-based. It does not silently read a customer's WhatsApp inbox; the customer must open the QR link and select the file. Direct Android Share-sheet registration as a native app is a later native Android packaging task.
+- ID card corner detection is automatic where the image has a clear, contrasting boundary. Review every crop. Failed detection preserves the original front/back images for staff handling; fully interactive manual corner handles are not included yet.
+- The A4 ID sheet uses a default physical card size of approximately 86 × 54 mm. Confirm the printer's actual-size scaling and margins before production.
+- Printer selection and final settings are confirmed in the Windows print handler/driver dialog. The application does not silently override every vendor-specific paper, duplex or colour setting.
+- Test with non-sensitive sample documents before live customer use.
