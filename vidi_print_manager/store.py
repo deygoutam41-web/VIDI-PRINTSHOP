@@ -13,8 +13,15 @@ def connect():
 
 def add(path):
     p = Path(path)
+    resolved = str(p.resolve())
     with connect() as con:
-        cur = con.execute("INSERT INTO jobs(filename,path,status,created_at) VALUES(?,?,?,?)", (p.name, str(p), "Received", datetime.now().astimezone().isoformat(timespec="seconds")))
+        existing = con.execute("SELECT id FROM jobs WHERE path=? LIMIT 1", (resolved,)).fetchone()
+        if existing:
+            return existing[0]
+        cur = con.execute(
+            "INSERT INTO jobs(filename,path,status,created_at) VALUES(?,?,?,?)",
+            (p.name, resolved, "Received", datetime.now().astimezone().isoformat(timespec="seconds")),
+        )
         return cur.lastrowid
 
 def all_jobs():

@@ -3,9 +3,10 @@ name: Build Windows EXE
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     paths:
       - "vidi_print_manager/**"
+      - "tests/**"
       - "run_vidi.py"
       - "requirements.txt"
       - "build_windows.bat"
@@ -30,9 +31,12 @@ jobs:
       - name: Compile Python sources
         run: |
           python -m compileall -q run_vidi.py vidi_print_manager
+      - name: Test automatic ID card crop
+        run: |
+          python -m unittest discover -s tests -v
       - name: Build desktop application
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 --collect-all pymupdf run_vidi.py
+          python -m PyInstaller --noconfirm --clean --windowed --name VidiPrintManager --collect-all cv2 --collect-all PySide6 --collect-all pymupdf --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all qrcode --collect-all multipart run_vidi.py
       - name: Package EXE folder
         shell: pwsh
         run: |

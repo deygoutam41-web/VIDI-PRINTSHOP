@@ -27,6 +27,11 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Vidi Print Manager")
         self.resize(1600, 900)
         self.setMinimumSize(1200, 720)
+        self.portal_server = None
+        self.portal_thread = None
+        self.portal_url = None
+        self.portal_token = None
+        self.auto_card_checked = set()
         self.current = None
         self.corrected = None
         self.rows = []
@@ -38,6 +43,9 @@ class MainWindow(QMainWindow):
         self.watcher = FolderWatcher()
         self.watcher.received.connect(self._incoming)
         self.watcher.start(str(INBOX))
+        self.whatsapp_folder_watcher = FolderWatcher()
+        self.whatsapp_folder_watcher.received.connect(self._incoming)
+        self._start_whatsapp_folder_watcher()
         self.refresh_printers()
         self.load_jobs()
         self.whatsapp_timer = QTimer(self)
@@ -117,6 +125,9 @@ class MainWindow(QMainWindow):
         add = self._button("+ Add file", True)
         add.clicked.connect(self.choose_files)
         header.addWidget(add)
+        android_upload = self._button("Android Upload")
+        android_upload.clicked.connect(self.open_customer_upload)
+        header.addWidget(android_upload)
         wl.addLayout(header)
 
         columns = QSplitter(Qt.Horizontal)
@@ -166,6 +177,20 @@ class MainWindow(QMainWindow):
         self.file_info.setStyleSheet("color:#64748b")
         preview_header.addWidget(self.file_info)
         pl.addLayout(preview_header)
+        crop_row = QHBoxLayout()
+        auto = self._button("Auto crop document")
+        auto.clicked.connect(lambda: self.correct_image("document"))
+        crop_row.addWidget(auto)
+        card_crop = self._button("Auto crop ID card", True)
+        card_crop.clicked.connect(lambda: self.correct_image("card"))
+        crop_row.addWidget(card_crop)
+        rotate_left = self._button("Rotate left")
+        rotate_left.clicked.connect(lambda: self.rotate_image(-90))
+        crop_row.addWidget(rotate_left)
+        rotate_right = self._button("Rotate right")
+        rotate_right.clicked.connect(lambda: self.rotate_image(90))
+        crop_row.addWidget(rotate_right)
+        pl.addLayout(crop_row)
         self.preview = QLabel("Incoming document preview\n\nAdd a file or save a WhatsApp attachment into the watched folder.")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(340,420)
@@ -186,20 +211,6 @@ class MainWindow(QMainWindow):
         self.crop_message.setWordWrap(True)
         self.crop_message.setStyleSheet("color:#64748b")
         pl.addWidget(self.crop_message)
-        crop_row = QHBoxLayout()
-        auto = self._button("✧ Auto crop / straighten")
-        auto.clicked.connect(lambda: self.correct_image("document"))
-        crop_row.addWidget(auto)
-        card_crop = self._button("ID card auto crop")
-        card_crop.clicked.connect(lambda: self.correct_image("card"))
-        crop_row.addWidget(card_crop)
-        rotate_left = self._button("↶ Rotate")
-        rotate_left.clicked.connect(lambda: self.rotate_image(-90))
-        crop_row.addWidget(rotate_left)
-        rotate_right = self._button("Rotate ↷")
-        rotate_right.clicked.connect(lambda: self.rotate_image(90))
-        crop_row.addWidget(rotate_right)
-        pl.addLayout(crop_row)
         columns.addWidget(preview_panel)
 
         # Print options panel
@@ -284,7 +295,8 @@ class MainWindow(QMainWindow):
             "card_margin": 0.5, "card_size": "Actual size (86x54 mm)",
             "card_colour": True, "card_join": False, "card_auto_print": False,
             "document_colour": False, "document_auto_print": False, "document_enhance": True,
-            "bw_strength": 50, "enhance_strength": 40, "document_sharpness": 50
+            "bw_strength": 50, "enhance_strength": 40, "document_sharpness": 50,
+            "whatsapp_download_folder": str(Path.home() / "Downloads")
         }
         try:
             if SETTINGS_FILE.exists():
@@ -381,7 +393,16 @@ class MainWindow(QMainWindow):
         add_setting(form, "bw_strength", "B&W strength for new orders (0-100)", 50, "int", low=0, high=100)
         add_setting(form, "enhance_strength", "Enhance strength (0-100)", 40, "int", low=0, high=100)
         add_setting(form, "document_sharpness", "Document sharpness (0-100)", 50, "int", low=0, high=100)
-        form = add_group("WhatsApp Business connection", right)
+        form = add_group("WhatsApp Desktop downloads (local PC)", right)
+        add_setting(form, "whatsapp_download_folder", "Folder monitored", str(Path.home() / "Downloads"))
+        wa_help = QLabel("Files saved by WhatsApp Desktop in this folder are imported automatically. The newest received file opens in the preview. Set this to the actual folder where WhatsApp saves downloaded attachments.")
+        wa_help.setWordWrap(True)
+        wa_help.setStyleSheet("color:#64748b;font-size:11px")
+        form.addRow(wa_help)
+        browse_wa = self._button("Browse WhatsApp folder")
+        browse_wa.clicked.connect(self._browse_whatsapp_folder)
+        form.addRow(browse_wa)
+        form = add_group("WhatsApp Business Cloud API relay (optional)", right)
         add_setting(form, "whatsapp_relay_url", "Relay HTTPS URL", "")
         add_setting(form, "whatsapp_relay_key", "Relay API key", "")
         left.addStretch(1)
@@ -391,6 +412,28 @@ class MainWindow(QMainWindow):
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
         return page
+
+    def _browse_whatsapp_folder(self):
+        current = self.setting_widgets["whatsapp_download_folder"].text().strip() or str(Path.home() / "Downloads")
+        folder = QFileDialog.getExistingDirectory(self, "Select WhatsApp Desktop downloads folder", current)
+        if folder:
+            self.setting_widgets["whatsapp_download_folder"].setText(folder)
+
+    def _start_whatsapp_folder_watcher(self):
+        folder = Path(str(self.settings.get("whatsapp_download_folder") or (Path.home() / "Downloads"))).expanduser()
+        try:
+            inbox_path = INBOX.resolve()
+            folder_path = folder.resolve()
+            if (folder_path == inbox_path or inbox_path.is_relative_to(folder_path)
+                    or folder_path.is_relative_to(inbox_path)):
+                self.whatsapp_folder_watcher.stop()
+                self.statusBar().showMessage("WhatsApp folder overlaps Vidi Inbox; using Inbox monitoring only.")
+                return
+            self.whatsapp_folder_watcher.start(str(folder_path), recursive=True)
+            self.statusBar().showMessage(f"Monitoring WhatsApp Desktop folder: {folder_path}")
+        except Exception as exc:
+            self.whatsapp_folder_watcher.stop()
+            self.statusBar().showMessage(f"Could not monitor WhatsApp folder: {exc}")
 
     def save_settings(self):
         for key, widget in self.setting_widgets.items():
@@ -405,6 +448,7 @@ class MainWindow(QMainWindow):
         try:
             SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            self._start_whatsapp_folder_watcher()
             self.statusBar().showMessage("Application settings saved.")
             QMessageBox.information(self, "Settings", "Settings saved successfully.")
         except Exception as exc:
@@ -504,7 +548,8 @@ class MainWindow(QMainWindow):
         for row in self.rows:
             self.jobs.addItem(f"#{row[0]}   {row[1]}\n{row[3]}  •  {row[4]}")
         self.job_count.setText(f"{len(self.rows)} received")
-        if self.rows and self.jobs.currentRow() < 0:
+        if self.rows:
+            # Newest job is first because store.all_jobs sorts descending.
             self.jobs.setCurrentRow(0)
 
     def select_job(self,index):
@@ -530,6 +575,36 @@ class MainWindow(QMainWindow):
             self.page_from.setEnabled(False)
             self.page_to.setEnabled(False)
             self.show_image(p)
+            # Check every newly selected image automatically. If a card is
+            # confidently detected, replace only the preview/print source with
+            # the perspective-corrected copy; preserve the original file.
+            image_key = str(p.resolve())
+            if image_key not in self.auto_card_checked:
+                self.auto_card_checked.add(image_key)
+                QTimer.singleShot(80, lambda source=p: self._auto_detect_id_card(source))
+
+    def _auto_detect_id_card(self, source):
+        if not source or not Path(source).is_file():
+            return
+        output = PROCESSED / (Path(source).stem + "_auto_idcard.jpg")
+        ok, message = auto_correct(str(source), str(output), mode="auto")
+        if not ok or not output.exists():
+            # No reliable ID-card outline: keep the original untouched and explain why.
+            if self.current and Path(self.current) == Path(source):
+                self.crop_message.setText(message + " Use a straight, glare-free photo with all four card edges visible.")
+                self.statusBar().showMessage("Automatic ID-card crop was not detected; original image retained.")
+            return
+        # Avoid applying an old job's result to a newer selection.
+        if not self.current or Path(self.current) != Path(source):
+            return
+        self.corrected = output
+        self.active_image = output
+        self.show_image(output)
+        self.crop_message.setText(
+            "ID card automatically detected, cropped corner-to-corner and straightened. "
+            "Original image preserved. " + message
+        )
+        self.statusBar().showMessage("Automatic ID-card crop completed. Review the result before printing.")
 
     def show_pdf_page(self):
         """Render one PDF page for preview; leave the original PDF untouched."""
@@ -607,6 +682,7 @@ class MainWindow(QMainWindow):
             if pdf_source:
                 msg += f" Cropped PDF page {self.pdf_page_index + 1} is now the print preview."
         self.crop_message.setText(msg + " Original file remains unchanged.")
+        self.statusBar().showMessage(msg)
 
     def apply_enhancement(self):
         if not self.current or self.current.suffix.lower() == ".pdf":
@@ -672,6 +748,69 @@ class MainWindow(QMainWindow):
         ok,msg = print_file(str(print_path),selected)
         QMessageBox.information(self,"Print",msg)
 
+    def open_customer_upload(self):
+        """Start a temporary local upload portal and display its QR code."""
+        try:
+            if not self.portal_server:
+                from .customer_portal import start_customer_portal
+                shop_name = str(self.settings.get("shop_name", "Vidi Print Shop"))
+                self.portal_server, self.portal_thread, self.portal_url, self.portal_token = start_customer_portal(INBOX, shop_name)
+                self.connection.setText("● Android upload portal active")
+                self.connection.setToolTip(self.portal_url)
+                self.statusBar().showMessage("Customer upload portal running on the shop Wi-Fi.")
+            from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QApplication
+            import io
+            import qrcode
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Android customer upload")
+            dialog.setMinimumWidth(430)
+            layout = QVBoxLayout(dialog)
+            heading = QLabel("Scan this QR code using the customer's phone")
+            heading.setStyleSheet("font-size:17px;font-weight:700")
+            layout.addWidget(heading)
+            explanation = QLabel(
+                "Connect the phone and this shop PC to the same Wi-Fi. "
+                "The customer can upload Xerox documents or submit ID card front and back. "
+                "The upload link stays active only while this desktop app is open."
+            )
+            explanation.setWordWrap(True)
+            explanation.setStyleSheet("color:#64748b;padding:5px 0")
+            layout.addWidget(explanation)
+            qr_image = qrcode.make(self.portal_url)
+            image_data = io.BytesIO()
+            qr_image.save(image_data, format="PNG")
+            qr_pixmap = QPixmap()
+            qr_pixmap.loadFromData(image_data.getvalue(), "PNG")
+            qr_label = QLabel()
+            qr_label.setAlignment(Qt.AlignCenter)
+            qr_label.setPixmap(qr_pixmap.scaled(280, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            layout.addWidget(qr_label)
+            link = QLineEdit(self.portal_url)
+            link.setReadOnly(True)
+            layout.addWidget(link)
+            buttons = QHBoxLayout()
+            copy = self._button("Copy upload link")
+            copy.clicked.connect(lambda: QApplication.clipboard().setText(self.portal_url))
+            buttons.addWidget(copy)
+            close = self._button("Close")
+            close.clicked.connect(dialog.accept)
+            buttons.addWidget(close)
+            layout.addLayout(buttons)
+            dialog.exec()
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Android upload",
+                "Could not start the customer upload portal.\n\n"
+                f"{exc}\n\nCheck that the shop PC is connected to Wi-Fi and that "
+                "Windows Firewall allows Vidi Print Manager on a private network."
+            )
+
     def closeEvent(self,event):
         self.watcher.stop()
+        if hasattr(self, "whatsapp_folder_watcher"):
+            self.whatsapp_folder_watcher.stop()
+        if self.portal_server:
+            self.portal_server.should_exit = True
+        if self.portal_thread and self.portal_thread.is_alive():
+            self.portal_thread.join(timeout=3)
         event.accept()
